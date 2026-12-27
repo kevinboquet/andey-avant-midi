@@ -1,0 +1,119 @@
+{
+ "credit": "Relief : © IGN, LiDAR HD et RGE ALTI® (Licence Ouverte Etalab 2.0). Hors de France : SRTM (NASA/NGA).",
+ "fetched": "2026-12-26",
+ "layers": {
+  "mnt": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+  "mns": "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+  "rge": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+  "srtm": "ELEVATION.ELEVATIONGRIDCOVERAGE.SRTM3"
+ },
+ "scaleGame": 0.3,
+ "near": {
+  "file": "near.u16",
+  "w": 2048,
+  "h": 1536,
+  "stepReal": 2,
+  "centerE": 965348,
+  "centerN": 6554836,
+  "min": 678.5873413085938,
+  "scale": 0.018293509931179428
+ },
+ "mid": {
+  "file": "mid.u16",
+  "w": 1024,
+  "h": 1024,
+  "stepReal": 24,
+  "centerE": 965348,
+  "centerN": 6554836,
+  "min": 416.2200012207031,
+  "scale": 0.03544759030763023
+ },
+ "far": {
+  "file": "far.u16",
+  "w": 1200,
+  "h": 1200,
+  "stepReal": 100,
+  "centerE": 980000,
+  "centerN": 6550000,
+  "min": 4.0914306640625,
+  "scale": 0.0723894909298228
+ },
+ "canopy": {
+  "file": "canopy.u8",
+  "w": 1024,
+  "h": 768,
+  "unit": 0.25
+ },
+ "summit": {
+  "alt": 1877.4525146484375,
+  "E": 964247,
+  "N": 6554955
+ },
+ "hole": {
+  "E": 964318,
+  "N": 6554925,
+  "r": 13,
+  "depth": 13,
+  "alt": 1855.0181884765625
+ },
+ "abroadCells": 340243,
+ "serre": {
+  "near.u16": {
+   "fichier": "near.bin",
+   "poids": 2009583,
+   "w": 2048,
+   "h": 1536,
+   "k": 2,
+   "mots": true,
+   "p": [],
+   "s": 1111882538
+  },
+  "mid.u16": {
+   "fichier": "mid.bin",
+   "poids": 1083773,
+   "w": 1024,
+   "h": 1024,
+   "k": 2,
+   "mots": true,
+   "p": [],
+   "s": -2144739713
+  },
+  "far.u16": {
+   "fichier": "far.bin",
+   "poids": 1429818,
+   "w": 1200,
+   "h": 1200,
+   "k": 2,
+   "mots": true,
+   "p": [],
+   "s": -2112779523
+  },
+  "canopy.u8": {
+   "fichier": "canopy.bin",
+   "poids": 527700,
+   "w": 1024,
+   "h": 768,
+   "k": 1,
+   "mots": false,
+   "p": [
+    1
+   ],
+   "s": 255211917
+  },
+  "static.u8": {
+   "fichier": "static.bin",
+   "poids": 1219827,
+   "w": 1024,
+   "h": 768,
+   "k": 4,
+   "mots": false,
+   "p": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "s": -635364648
+  }
+ }
+}

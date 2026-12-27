@@ -1,0 +1,172 @@
+// Caméra de poursuite avec inertie. Montée : large et haute, plus basse et de trois quarts dans une traversée raide, où la pente se lit en diagonale ;
+// brouillard : serrée ; descente : basse et nerveuse, l'horizon toujours dans l'image. Elle quitte deux fois son rail, sans jamais perdre le skieur :
+// la percée (mer de nuages et chaîne) et les dix secondes au sommet. À l'approche du trou, le rail se tourne vers lui et monte ; dans les derniers mètres, il descend et vise la Vierge, debout sur le ciel. Un geste vif du joueur la ramène aussitôt derrière lui.
+import * as THREE from 'three';
+import { toAlt } from '../core/constants.js';
+import { angDiff, clamp, lerp, smooth } from '../core/noise.js';
+import { atmosUniforms } from './atmosphere.js';
+
+const NC = 15, PAS = .25, CASE = 6, NH = 72, TAU = Math.PI * 2;                  // angles essayés autour du skieur (± 1,75 rad) ; grille des arbres (u) ; ligne d'horizon tous les 5 degrés
+const FACE = 117.9 * Math.PI / 180;                                               // au sommet, cap de la caméra vers le skieur : lui à gauche, la Vierge à sa droite, le mont Blanc (121,6 degrés) au milieu, au-dessus d'eux
+// Cadres : distance, hauteur, champ, part du ciel au-dessus de l'horizon, écart permis au cap du skieur (rad)
+// Percée : pause = écart permis quand il reprend son souffle, immobile ; tient = durée visée (s), prise = durée à partir de laquelle elle a eu lieu ; beau = ampleur du panorama exigée d'emblée (1 : la nappe et la chaîne traversent l'image), mieux = passé patience (s) ou pendant une pause
+const PERCEE = { d: 28, h: 11.5, fov: 42, ciel: .25, min: .5, max: 1.25, pause: 1.75, tient: 3.7, prise: 1.5, beau: .85, mieux: .4, patience: 22 };
+const TROU = { loin: 42, pres: 32, d: 22, h: 9, fov: 48, max: 1 }, CIME = { voir: 75, loin: 26, pres: 12, d: 12, h: 2.2, fov: 40, vise: 2.3, max: 1.1 }, COTE = { d: 17, h: 3, max: .8 }, FILE = { d: 9, h: 2.6, max: .45 };      // trou : distances où le rail commence et finit de se tourner vers lui ; CIME, de même vers la Vierge (voir : distance d'où elle reste dans l'image, vise : hauteur visée au-dessus des pieds)
+const VIF = { slip: 1, fall: 1, avalanche: 1 };                                    // ce qui rappelle la caméra derrière le skieur
+const TOUR = { monte: 2.4, vue: 1.5, file: 1.1 };                                 // rotation la plus rapide (rad/s) : en montée, pendant la percée, en descente
+
+export class ChaseCamera {
+  constructor(cam, world, snow) {
+    this.cam = cam; this.world = world; this.snow = snow; this.pos = new THREE.Vector3(); this.look = new THREE.Vector3(); this.yaw = 0; this.shake = 0; this.fov = 48; this.dist = 13; this.up = 5; this.T = 0; this.roll = 0;
+    this.off = 0; this.vo = 0; this.but = 0; this.tb = 9; this.an = new THREE.Vector3(); this.a = 0; this.lev = 0; this.vl = 0; this.note = new Float32Array(NC); this.pano = new Float32Array(NC); this.i = 0;                              // écart latéral, sa vitesse, sa consigne ; notes des angles essayés, ampleur de leur panorama
+    this.v = 0; this.vv = 0; this.rv = 0; this.va = 0; this.tr = 0; this.vt = 0; this.ci = 0; this.vc = 0; this.vois = 0; this.vue = null; this.cap = 0; this.dep = 0; this.mx = 0; this.mz = 0; this._semer(); this._horizon();
+  }
+  // Arbres et piquets rangés par cases : la caméra cherche seule où passer
+  _semer() {
+    const t = this.sem = this.world.trees.concat(this.world.poles.map((p) => ({ x: p.x, y: p.y, z: p.z, h: 1.75 })), [this.world.vierge]), g = this.world.hf.near, W = this.W = Math.ceil(g.w * g.cell / CASE), H = this.H = Math.ceil(g.h * g.cell / CASE), c = this.c = new Uint32Array(W * H + 1), id = this.id = new Uint32Array(t.length), k = (e) => clamp((e.z - g.z0) / CASE | 0, 0, H - 1) * W + clamp((e.x - g.x0) / CASE | 0, 0, W - 1);
+    for (const e of t) c[k(e) + 1]++; for (let i = 1; i < c.length; i++) c[i] += c[i - 1]; const p = c.slice(); t.forEach((e, i) => { id[p[k(e)]++] = i; });
+  }
+  // Pente (tangente) sous laquelle se découpe la chaîne, par cap : dit où regarder
+  _horizon() {
+    this.hor = new Float32Array(NH); const { hf } = this.world, x = -230, z = 60, y = 200;
+    for (let i = 0; i < NH; i++) { const a = i / NH * TAU, s = Math.sin(a), c = -Math.cos(a); let e = -.004; for (let t = 900; t < 27000; t *= 1.09) e = Math.max(e, (hf.height(x + s * t, z + c * t) - y) / t); this.hor[i] = e; }
+  }
+  ground(x, z) { return this.world.hf.height(x, z) + this.snow.surface(x, z); }
+
+  // Gêne de la végétation pour un oeil en (x, y, z) tourné vers le skieur (cap sx, sz à la distance D) : sapin contre l'objectif ou devant lui
+  _gene(x, y, z, sx, sz, D, p) {
+    const g = this.world.hf.near, T = this.sem; let o = 0;
+    for (let q = 0; q < D; q += CASE) {
+      const X = x + sx * q, Z = z + sz * q, a = (X - g.x0) / CASE | 0, b = (Z - g.z0) / CASE | 0;
+      for (let j = Math.max(0, b - 1); j <= b + 1 && j < this.H; j++) for (let i = Math.max(0, a - 1); i <= a + 1 && i < this.W; i++) for (let n = this.c[j * this.W + i], e = this.c[j * this.W + i + 1]; n < e; n++) {
+        const t = T[this.id[n]], dx = t.x - x, dz = t.z - z, f = dx * sx + dz * sz; if (f < q - CASE * .5 || f >= q + CASE * .5 && q + CASE < D || f > D - 1) continue;   // chaque arbre compte une fois
+        const l = Math.abs(dx * sz - dz * sx), haut = t.y + t.h - lerp(y, p.y + 1, f / D); if (haut < 0) continue;
+        const R = t.h * .19 * clamp(haut / t.h * 1.1, .15, 1); if (l < R + .5) o += .55; if (f < 11) { const w = 1 - Math.max(0, Math.hypot(f, l) - R) / 11; if (w > 0 && l < f * 1.15 + R) o += w * w * 2.2 * clamp(haut / 2); }
+      }
+    }
+    return o;
+  }
+  // Sapins juste derrière lui dans l'axe du regard : sa petite silhouette s'y perdrait
+  _fond(p, mx, mz, sx, sz, V) { const q = this._q || (this._q = { y: 0 }), x = p.x + mx, z = p.z + mz, y = this.world.hf.height(x, z) + 1; q.y = y - 1 - 26 * (V.h - 1) / V.d; return this._gene(x + sx, y, z + sz, sx, sz, 26, q); }
+  // Note d'un angle : dégagé, ouvert sur le vide et sur la chaîne, pas trop loin du dos du skieur
+  _noter(i, g, V) {
+    const p = g.player, off = (i - (NC >> 1)) * PAS; if (Math.abs(off) > (V.pause && p.action === 'rest' ? V.pause : V.max) + .01 || Math.abs(off) < (V.min || 0)) { this.note[i] = -9; return; }
+    const fast = V === FILE, pas = fast ? 1.2 : 0, X = p.x + (p.vx || 0) * pas, Z = p.z + (p.vz || 0) * pas, a = (this.vue ? this.dep : this.yaw) + off, sx = Math.sin(a), sz = -Math.cos(a), x = X - sx * V.d, z = Z - sz * V.d, { hf } = this.world, y = Math.max(p.y + V.h, hf.height(x, z) + 1.6);
+    let s = -this._gene(x, y, z, sx, sz, V.d, p); if (V === PERCEE) { s *= .25; for (let q = 1.5; q < 5; q++) { const e = p.action ? 0 : Math.max(p.speed, 4) * q, mx = Math.sin(this.dep) * e, mz = -Math.cos(this.dep) * e; s -= .3 * Math.min(1.2, this._gene(x + mx, Math.max(y, hf.height(x + mx, z + mz) + 1.6), z + mz, sx, sz, V.d, p)) + .1 * Math.min(1.5, this._fond(p, mx, mz, sx, sz, V)); } }   // le temps de s'ouvrir, il sera plus loin : ce qui compte est là où il passe dans les cinq secondes ; il se détache mieux sur la nappe que sur des sapins
+    if (fast) { this.note[i] = s - Math.abs(off) * .25 - Math.abs(off - this.but) * .5; return; }
+    // Cinq regards à travers l'image : la nappe qui se découvre sous l'horizon (m), la chaîne qui dépasse de la pente (h)
+    let m = 0, h = 0, o = 0; const c0 = V === PERCEE ? a - Math.sign(off) * .19 : a; for (let k = -2; k < 3; k++) { const b = c0 + k * .24, bx = Math.sin(b), bz = -Math.cos(b); let e = -1; for (let t = 14; t < 400; t *= 1.7) e = Math.max(e, (hf.height(x + bx * t, z + bz * t) - y) / t); const c = this.hor[(Math.round(b / TAU * NH) % NH + NH) % NH]; m += clamp(-e * 4); h += clamp((c - Math.max(e, 0)) * 9); o += clamp((c - e) * 14 + .5) * (.55 + Math.min(.6, c * 6)); }
+    if (V === PERCEE) { const q = this.pano[i] = (m + h * 1.2) / 5; this.note[i] = s + Math.min(q, 1.35) - Math.abs(off) * .12; return; }   // assez ample : inutile de tourner davantage
+    const L = atmosUniforms.uSunDir.value, c = (L.x * sx + L.z * sz) / (Math.hypot(L.x, L.z) || 1);
+    this.note[i] = s + o * .22 - Math.abs(off) * .1 - .35 * smooth(.9, 1, c) - Math.abs(off - this.but) * .22 - (Math.abs(off) > .3 ? 0 : .12);
+  }
+  // Sapin bas droit devant l'objectif : de combien monter pour le voir de haut. Trop grand, on n'essaie pas
+  _survol(x, y, z, sx, sz) {
+    const g = this.world.hf.near, T = this.sem, a = (x - g.x0) / CASE | 0, b = (z - g.z0) / CASE | 0; let o = 0;
+    for (let j = Math.max(0, b - 3); j <= b + 3 && j < this.H; j++) for (let i = Math.max(0, a - 3); i <= a + 3 && i < this.W; i++) for (let n = this.c[j * this.W + i], e = this.c[j * this.W + i + 1]; n < e; n++) {
+      const t = T[this.id[n]], dx = t.x - x, dz = t.z - z, f = dx * sx + dz * sz, l = Math.abs(dx * sz - dz * sx), R = t.h * .19; if (f < -R - 1 || f > 15 || l > R + .8 + Math.max(0, f) * .5) continue; const m = t.y + t.h + .6 - y + f * .3; if (m > 0 && m < 7) o = Math.max(o, Math.min(m, 4.5) * smooth(15, 9, f) * smooth(7, 5.5, m));
+    }
+    return o;
+  }
+  // Idem là où l'oeil sera dans un et deux temps : les sapins arrivent le plus souvent de côté
+  _passer(x, y, z, sx, sz, p, dt) {
+    let o = this._survol(x, y, z, sx, sz); const e = p.speed * dt, mx = Math.sin(p.travel) * e, mz = -Math.cos(p.travel) * e; if (p.speed > .5) for (let i = 1; i < 4; i++) { const X = x + mx * i, Z = z + mz * i; o = Math.max(o, this._survol(X, Math.max(y, this.world.hf.height(X, Z) + 1.8), Z, sx, sz) * (1.05 - i * .1)); } return o;
+  }
+  _ample(m) { let b = -1; for (let i = 0; i < NC; i++) if (this.note[i] > -9 && this.pano[i] >= m && this.note[i] > this.pano[i] - 1.1 && (b < 0 || this.note[i] > this.note[b])) b = i; return b; }   // le mieux noté de ceux dont le panorama suffit et que rien n'encombre ; -1 : aucun
+  _meilleur() { let b = NC >> 1; for (let i = 0; i < NC; i++) if (this.note[i] > this.note[b]) b = i; return b; }
+
+  // Rail : cap, recul, hauteur, visée (devant le skieur, au-dessus de lui), champ
+  target(g) {
+    const p = g.player, alt = toAlt(p.y), fog = smooth(1455, 1500, alt) * (1 - smooth(1560, 1610, alt)), sp = clamp(p.speed / 16), t = this.t || (this.t = {}); let yaw, dist, up, ahead, lift, fov; t.cote = 0;
+    if (g.phase === 'descent' || g.phase === 'end') { yaw = p.speed > 1.5 ? Math.atan2(p.vx, -p.vz) : p.heading; dist = lerp(8, 10.5, sp); up = lerp(2.7, 1.9, sp); ahead = 7; lift = 1; fov = lerp(56, 74, sp); }
+    else {
+      yaw = p.travel ?? p.heading; const f = 26, h = this.ground(p.x + Math.sin(yaw) * f, p.z - Math.cos(yaw) * f) - p.y, k = Math.hypot(p.nx, p.nz), tr = k > .01 ? Math.abs(p.nx * Math.cos(yaw) + p.nz * Math.sin(yaw)) / k : 0;
+      t.cote = smooth(.34, .56, k) * smooth(.45, .8, tr) * smooth(1612, 1640, alt); dist = lerp(20, COTE.d, t.cote); up = lerp(5, COTE.h, t.cote); ahead = 14; fov = 47; lift = 1.4 + clamp(h * .34, -2, 5.5);
+    }
+    if (g.phase === 'summit') { yaw = this.yaw; dist = 8.5; up = 2.1; ahead = 12; lift = 1.9; fov = 42; }
+    t.yaw = yaw; t.dist = lerp(dist, 8.2, fog); t.up = lerp(up, 2.5, fog); t.ahead = ahead; t.lift = lerp(lift, 1.5, fog); t.fov = lerp(fov, 53, fog); return t;
+  }
+  snap(g) {
+    this.off = this.vo = this.but = this.v = this.vv = this.rv = this.va = this.tr = this.vt = this.ci = this.vc = this.vois = this.lev = this.vl = this.roll = this.shake = 0; this.vue = null; this.vite = 0; this.tb = 9; this.te = -1; this.ici = undefined; this.tele = 0; this.note.fill(0); this.i0 = this.i;
+    this.sortie = -1; this.tient = this.trav = this.repit = 0; this.neuf = this.sous = false;                                                          // percée : temps depuis la sortie des nuages (-1 : pas sorti, -2 : c'est fait), durée tenue, âge de la traversée, commencée par une conversion ou non
+    const t = this.target(g); this.yaw = t.yaw; this.dist = t.dist; this.up = t.up; this.fov = t.fov; this.pos.set(1e9, 0, 0); this.update(0, g);
+  }
+
+  // Quand ouvrir la percée, quand la refermer. Une fois par montée ; si elle a tenu trop peu, elle se représente à la traversée suivante
+  _moments(dt, g, first) {
+    const p = g.player, u = atmosUniforms, monte = g.phase === 'climb', act = p.action; if (first) { this.cl = p.travel; return; }
+    // Changement franc : le cap du moment s'écarte de sa moyenne sur une seconde. Les petites corrections ne comptent pas
+    this.cl = act === 'kick' ? p.travel : this.cl + angDiff(p.travel, this.cl) * (1 - Math.exp(-dt * 1.1)); const e = Math.abs(angDiff(p.travel, this.cl)); let vif = !!VIF[act] || e > .55; for (const x of g.events) if (x.type === 'slab' || x.type === 'slip' || x.type === 'fall') vif = true;
+    if (act === 'kick') { this.trav = 0; this.neuf = true; } else if (vif || act === 'swap') { this.trav = 0; this.neuf = false; } else this.trav += dt;
+    if (monte && u.uTrou.value.y < .02) this.sous = true; if (this.sortie >= 0) this.sortie += dt; else if (this.sortie === -1 && this.sous && u.uTrou.value.y > .3) this.sortie = 0;
+    // Le bon instant : la tête hors de la nappe, une traversée qui commence, une longue ligne droite ou une pause
+    this.repit -= dt; const pause = act === 'rest', bon = pause ? p.actionT < .3 : !act && p.speed > 1 && e < .3 && (this.neuf && this.trav < .7 || this.trav > 3.5);
+    if (!this.vue && monte && bon && this.sortie >= 0 && this.repit <= 0 && this.rv <= 0 && p.y > u.uFogY.value.w - 2.5 && toAlt(p.y) < 1720) { this.vue = this.V = PERCEE; this.i0 = this.i; this.pret = false; this.dep = p.travel; this.tient = this.vite = 0; }
+    if (this.vue) {
+      if (!this.pret && this.i - this.i0 >= NC) { const b = this._ample(pause || this.sortie > PERCEE.patience ? PERCEE.mieux : PERCEE.beau); if (b < 0) { this.vue = null; this.i0 = this.i; this.repit = pause ? 5 : 1; return; } this.pret = true; this.ec = (b - (NC >> 1)) * PAS; this.cap = this.dep + this.ec; }   // toutes les notes ont été refaites pour ce cadre
+      if (this.v > .92 && Math.abs(angDiff(this.a, this.cap)) < .2) this.tient += dt;
+      // Sa route doit rester à l'image : on rend la main s'il s'écarte du cap de départ, ou s'il marche vers l'objectif. Une conversion se fait sur place : elle laisse finir la vue
+      const loin = act !== 'kick' && (Math.abs(angDiff(p.travel, this.dep)) > .8 || this.pret && Math.abs(angDiff(p.travel, this.cap)) > Math.max(1.6, Math.abs(this.ec) + .5)), fini = this.tient > PERCEE.tient || this.tient > PERCEE.tient - .7 && act === 'kick';
+      if (vif || loin || !monte || fini) { this.vue = null; this.i0 = this.i; this.vite = fini ? 0 : 1; this.repit = .5; if (this.tient >= PERCEE.prise) this.sortie = -2; }
+    }
+  }
+  // Approche du trou : de 0 à 1 quand il est devant et à portée. Suit la distance et non l'instant : les conversions ne l'interrompent pas
+  _trou(dt, g) {
+    const p = g.player, h = this.world.hole, dx = h.x - p.x, dz = h.z - p.z; this.hc = Math.atan2(dx, -dz); this.hd = Math.hypot(dx, dz);
+    this._ressort('tr', 'vt', g.phase === 'climb' ? smooth(TROU.loin, TROU.pres, this.hd) * smooth(-.45, .1, Math.cos(angDiff(this.hc, p.travel))) * smooth(3, 0, p.y - h.rimY) : 0, 1.4, dt);
+    const V = this.world.vierge, vx = V.x - p.x, vz = V.z - p.z; this.hv = Math.atan2(vx, -vz); this.dv = Math.hypot(vx, vz); const f = g.phase === 'climb' ? smooth(-.45, .1, Math.cos(angDiff(this.hv, p.travel))) : 0; this._ressort('ci', 'vc', smooth(CIME.loin, CIME.pres, this.dv) * f, 1.6, dt); this.vois = smooth(CIME.voir, CIME.voir * .6, this.dv) * f;
+  }
+
+  update(dt, g) {
+    const p = g.player, first = this.pos.x > 1e8, t = this.target(g), fast = g.phase === 'descent' || g.phase === 'end', haut = g.phase === 'summit', k = (r) => 1 - Math.exp(-r * dt); this.T += dt; this._moments(dt, g, first); this._trou(dt, g);
+    const tr = this.tr < 1e-3 ? 0 : this.tr; if (tr) { t.yaw += clamp(angDiff(this.hc, t.yaw) * .8, -TROU.max, TROU.max) * tr; t.dist = lerp(t.dist, TROU.d, tr); t.up = lerp(t.up, TROU.h, tr); t.fov = lerp(t.fov, TROU.fov, tr); }
+    const ci = this.ci < 1e-3 ? 0 : this.ci; if (ci) { t.yaw += clamp(angDiff(this.hv, t.yaw) * .85, -CIME.max, CIME.max) * ci; t.dist = lerp(t.dist, CIME.d, ci); t.up = lerp(t.up, CIME.h, ci); t.fov = lerp(t.fov, CIME.fov, ci); t.lift = lerp(t.lift, CIME.vise, ci); }
+    if (dt > 0 && !haut && (this.vue ? !this.pret : fast || t.cote > .05)) for (let n = 0; n < 2; n++) { this._noter(this.i++ % NC, g, this.vue || (fast ? FILE : COTE)); }
+    // Trois quarts : l'angle le mieux noté, tenu tant qu'un autre n'est pas franchement meilleur. En descente, noté là où il sera dans une seconde : la caméra contourne le sapin avant lui
+    this.tb += dt; if (haut || !fast && t.cote < .05) this.but = 0; else if (!this.vue && this.v < .2 && !VIF[p.action] && p.action !== 'kick' && this.i - this.i0 >= NC) { const b = this._meilleur(), o = (b - (NC >> 1)) * PAS, m = this.note[b] - this.note[clamp(Math.round(this.but / PAS) + (NC >> 1), 0, NC - 1)]; if (m > (o * this.but < 0 ? .5 : .12) && (this.tb > (fast ? .7 : 1.6) || m > .5)) { this.but = o; this.tb = 0; } }
+    this._ressort('off', 'vo', this.but * (fast ? 1 : t.cote * (1 - tr)), fast ? 2.6 : 1.3, dt);
+    // Ouverture de la percée : une rampe adoucie à ses deux bouts, qui se retourne en route si le joueur reprend la main
+    this.rv = clamp(this.rv + (this.vue && this.pret ? dt / 1.35 : -dt / (this.vite ? .3 : 1.5))); this._ressort('v', 'vv', this.rv, !this.vue && this.vite ? 6 : 3.4, dt);
+    { const r = first ? 1 : k(1.5), z = g.phase === 'climb' ? 1 : 0; this.mx += (p.nx * z - this.mx) * r; this.mz += (p.nz * z - this.mz) * r; }
+    const v = this.v < 1e-3 ? 0 : Math.min(this.v, 1), V = this.V; let a, dist, up, fov, s, q = 0, loin = 0;
+    if (haut) { this._sommet(p); a = this.yaw; dist = this.dist; up = this.up; fov = this.fov; }
+    else {
+      this.yaw += this._tour(t.yaw, this.yaw) * k(fast ? 9 : .75 + 1.9 * smooth(.45, 1.5, Math.abs(angDiff(t.yaw, this.yaw)))); this.dist += (t.dist - this.dist) * k(1.2); this.up += (t.up - this.up) * k(1.2); this.fov += (t.fov - this.fov) * k(1.6);
+      a = this.yaw + this.off; if (v) a += this._tour(this.cap, a) * v; dist = v ? lerp(this.dist, V.d, v) : this.dist; up = v ? lerp(this.up, V.h, v) : this.up; fov = v ? lerp(this.fov, V.fov, v) : this.fov; this.ici = a; this.te = -1;
+    }
+    // Le bras tourne autour d'un point qui suit le skieur avec retard : en pivotant, la caméra ne coupe jamais au plus court à travers lui
+    const vif = g.phase === 'descent' || p.action === 'avalanche' || p.action === 'slip', A = this.an; if (first) { this.a = a; A.set(p.x, p.y, p.z); } else { a = this._vire(a, fast ? 6.5 : 8, fast ? TOUR.file : this.vue ? TOUR.vue : TOUR.monte, dt); const q = k(vif ? 9 : 3.4); A.x += (p.x - A.x) * q; A.z += (p.z - A.z) * q; }
+    const sx = Math.sin(a), sz = -Math.cos(a), wx = A.x - sx * dist, wz = A.z - sz * dist; this._ressort('lev', 'vl', haut || first ? 0 : this._passer(wx, this.pos.y - this.lev, wz, sx, sz, p, vif ? .3 : .6), vif ? 3.5 : 1.8, dt); let wy = Math.max(p.y + up, this.ground(wx, wz) + lerp(1.3, 1.9, v));
+    for (let i = 1; i < 5; i++) { const f = i / 5, h = this.ground(lerp(p.x, wx, f), lerp(p.z, wz, f)) + .7, line = lerp(p.y + 1.2, wy, f); if (h > line) wy += (h - line) / f; } wy += this.lev;
+    // Visée : s place le skieur dans la largeur (-1..1), q est le tangage. de : angle sous lequel la caméra plonge sur lui
+    const tv = Math.tan(fov * Math.PI / 360), th = tv * this.cam.aspect, de = Math.atan2(wy - p.y - 1, dist), bas = Math.atan(.62 * tv) - de;                    // bas : tangage au-delà duquel il sortirait par le bas
+    if (haut) { s = -.3 * this.cote; q = Math.atan(lerp(.35, .37, this.tele) * tv) - de; }
+    else if (fast) { s = Math.sign(this.off) * .12 * clamp(Math.abs(this.off) / .4) + this.roll * 3.2; q = Math.min(Math.max(Math.atan(.24 * tv) - de, -Math.atan(.78 * tv)), bas); }           // au tiers bas, à l'extérieur du virage : on voit où il va ; l'horizon toujours dans le cadre
+    else { loin = t.ahead * .4; s = Math.sign(this.off) * .2 * clamp(Math.abs(this.off) / .6); q = Math.atan2(p.y + t.lift - wy, dist + loin); }
+    if (tr) q = lerp(q, clamp(Math.atan2(this.world.hole.rimY - wy, this.hd + dist * .8) - Math.atan(.4 * tv), -de, bas), tr);      // le trou dans la moitié haute, le skieur dans la moitié basse
+    if (this.vois && !haut) q = lerp(q, Math.max(q, Math.min(bas, Math.atan2(this.world.vierge.y + this.world.vierge.h - wy, this.dv + dist * .9) - Math.atan(.60 * tv))), this.vois);                  // jamais coupée par le haut de l'image
+    if (v) { s = lerp(s, Math.sign(this.ec) * .3 * clamp(Math.abs(this.ec) / .6), v); q = lerp(q, clamp(-Math.atan((1 - 2 * V.ciel) * tv), -de, bas), v); loin *= 1 - v; }
+    const c = a - Math.atan(s * th), l = dist + loin, lx = wx + Math.sin(c) * l, ly = wy + Math.tan(q) * l, lz = wz - Math.cos(c) * l;
+    if (first) { this.pos.set(wx, wy, wz); this.look.set(lx, ly, lz); }
+    else {
+      const m = k(vif ? 11 : 4.5); this.pos.x = wx; this.pos.z = wz; this.pos.y += (wy - this.pos.y) * k(vif ? 6 : 2.6); this.look.x += (lx - this.look.x) * m; this.look.y += (ly - this.look.y) * m; this.look.z += (lz - this.look.z) * m;
+    }
+    this.pos.y = Math.max(this.pos.y, this.ground(this.pos.x, this.pos.z) + .7);
+    for (const e of g.events) { if (e.type === 'touch') this.shake = Math.max(this.shake, .5); if (e.type === 'land') this.shake = Math.max(this.shake, clamp(e.v / 9)); if (e.type === 'fall' || e.type === 'slab') this.shake = 1; }
+    this.shake *= Math.exp(-dt * 4); const h = this.shake * .12 + (g.phase === 'descent' ? clamp(p.speed / 22) * .012 : 0), T = this.T; this.roll += ((fast ? -p.lean * .055 * clamp(p.speed / 9) : 0) - this.roll) * k(4);   // en virage, l'horizon penche un peu avec lui
+    this.cam.position.set(this.pos.x + Math.sin(T * 41) * h, this.pos.y + Math.sin(T * 53) * h, this.pos.z + Math.cos(T * 47) * h); this.cam.lookAt(this.look); if (this.roll) this.cam.rotateZ(this.roll);
+    this.cam.fov = fov; this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
+  }
+  // De combien tourner pour passer d'un cap à l'autre. En montée, toujours par l'amont : la caméra reste en aval du skieur et ne balaie jamais la pente du haut
+  _tour(b, a) { if (this.mx * this.mx + this.mz * this.mz < .04) return angDiff(b, a); const m = Math.atan2(-this.mx, this.mz); return angDiff(b, m) - angDiff(a, m); }
+  // Ressort amorti sur l'angle, à vitesse bornée : la vue part et s'arrête sans sécheresse, même quand le skieur fait volte-face
+  _vire(a, w, max, dt) { const n = Math.ceil(dt * 60) || 1, h = dt / n, e = this._tour(a, this.a); let d = 0; for (let i = 0; i < n; i++) { this.va = clamp(this.va + (w * w * (e - d) - 2 * w * this.va) * h, -max, max); d += this.va * h; } return this.a += d; }
+  // Ressort amorti : part et arrive sans à-coup, et se laisse reprendre en route. w : raideur (rad/s)
+  _ressort(x, v, but, w, dt) { const e = Math.exp(-w * dt), d = this[x] - but, b = this[v] + w * d; this[x] = but + (d + b * dt) * e; this[v] = (this[v] - w * b * dt) * e; }
+  // Dix secondes au sommet, à ses pieds : la caméra tourne par le vide du nord, voit la Vierge de face puis de profil, passe derrière eux et recule en serrant le champ.
+  // Ils gardent leur taille, le mont Blanc grandit au-dessus d'eux
+  _sommet(p) {
+    const T = p.actionT * 10; if (this.te !== 1) { this.te = 1; this.s0 = this.ici ?? this.yaw; this.dy = angDiff(FACE, this.s0); if (this.dy > 1.9) this.dy -= TAU; this.d0s = this.dist; this.u0 = this.up; this.f0 = this.fov; }
+    const n = this.tele = smooth(3.4, 7, T) * (1 - smooth(8.5, 10, T)), e = smooth(0, 2.4, T); this.cote = smooth(.6, 2.6, T); this.yaw = this.s0 + this.dy * smooth(0, 5.4, T); this.dist = lerp(lerp(this.d0s, 9.5, e), 28, n); this.up = lerp(lerp(this.u0, 2.5, e), 3.4, n); this.fov = lerp(lerp(this.f0, 46, e), 16, n);
+  }
+}
