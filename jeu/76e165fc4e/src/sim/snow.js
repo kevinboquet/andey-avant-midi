@@ -1,6 +1,7 @@
 // La neige vivante : épaisseur et état par cellule de 1,2 m, fonte continue, traces, plaque à vent.
 import { SNOW, T, toAlt, CLOUD, CLOCK0 } from '../core/constants.js';
 import { clamp, fbm, lerp, smooth, table, mulberry } from '../core/noise.js';
+import { nu } from '../world/route.js';
 
 const { w: W, h: H, cell: C, x0: X0, z0: Z0 } = SNOW, N = W * H;
 export const DETAIL_N = 256, DETAIL_CELL = .15;      // tuile de bruit fin partagée avec le shader (38,4 m)
@@ -95,6 +96,7 @@ export class Snow {
     // Départ : la voiture est garée sur une plaque de neige, la première langue blanche part vers l'itinéraire
     for (let s = 0; s < 26; s += .5) { const p = R.onRoute(s); this._puff(p.x + Math.sin(s * .35) * 1.6, p.z, 2.6, .2); }
     for (let t = -3; t < 24; t++) this._puff(R.start.x + 5.6 - .2 * t, R.start.z + .4 - t, 3.9 - .07 * t, .2);   // le parking et le chemin par où elle est venue
+    R.chaussee.enneiger(this);
   }
   _puff(x, z, r, d) { const n = Math.ceil(r / C), a = Math.floor((x - X0) / C), b = Math.floor((z - Z0) / C); for (let j = b - n; j <= b + n; j++) for (let i = a - n; i <= a + n; i++) { const q = Math.hypot(X0 + (i + .5) * C - x, Z0 + (j + .5) * C - z) / r; if (q < 1) { const k = j * W + i; this.depth[k] = Math.max(this.depth[k], d * (1 - q * q) + .06); } } }
   _encode(r0, r1) {
@@ -136,6 +138,7 @@ export class Snow {
     out.depth = d; out.wet = this._bil(this.wet, u, v); out.crust = this._bil(this.crust, u, v); out.wind = this._bil(this.wind, u, v); out.slab = this._bil(this.slab, u, v);
     out.track = this._bil(this.track, u, v); out.rock = this._bil(this.rock, u, v); out.water = this._bil(this.water, u, v); out.debris = this._bil(this.debris, u, v);
     out.eff = d + (this.detailAt(x, z) - .5) * DETAIL_AMP * clamp(1.6 - d * 2.2, .15, 1);
+    const q = this._bil(this.route, u, v); out.route = nu(q, d); if (q > .3) out.eff = Math.max(out.eff, .05);   // sur la route il reste toujours un film de neige tassée : on ne déchausse pas
     out.type = Snow.classify(out); return out;
   }
   static classify(o) {

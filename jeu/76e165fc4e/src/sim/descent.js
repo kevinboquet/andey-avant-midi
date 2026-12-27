@@ -47,7 +47,7 @@ export function stepDescent(g, dt, inp) {
   const keep = .9 * (1 - smooth(.18, .75, ang)) * (1 - p.brake), vf2 = Math.sign(vf || 1) * Math.sqrt(Math.max(0, vf * vf + (vs * vs - nv * nv) * keep)); vs = nv; vf = vf2;
   // Frottements
   let mu = MU[sn.type] + .06 * p.damage * (sn.type >= T.POWDER ? 1 : .3) + sn.debris * .1; const dr = lerp(.0112, .0066, p.tuck) + DRAG[sn.type] * clamp(sn.eff * 2.5), v = Math.hypot(vf, vs);
-  if (sn.track > .4 && sn.type >= T.POWDER) mu *= .85;
+  if (sn.track > .4 && sn.type >= T.POWDER) mu *= .85; mu += .07 * sn.route; p.racle = sn.route > .3;   // les carres raclent le goudron
   let dec = mu * G * cos + dr * v * v + p.brake * (2.2 + EDGE[sn.type] * .42) * clamp(v / 2); dec = Math.min(dec * dt, v); if (v > 1e-4) { vf -= vf / v * dec; vs -= vs / v * dec; }
   // Pousser sur les bâtons à petite vitesse ; calé au fond d'un creux plus d'une seconde, flèche haut fait sortir en canard, quelques pas à la fois
   p.cale = inp.up && !braking ? clamp(p.cale + (p.reel < .5 ? dt : -dt * .5), 0, 3) : 0; const canard = p.cale > 1 ? 5 : 1;

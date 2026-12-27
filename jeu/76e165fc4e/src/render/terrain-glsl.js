@@ -5,6 +5,7 @@ import { DETAIL_N, DETAIL_CELL, DETAIL_AMP } from '../sim/snow.js';
 import { RIVE } from './ruisseau.js';
 import { LEGER } from '../core/ecran.js';
 import { TILE_L } from './leger.js';
+import { CHAUSSEE } from '../world/route.js';
 
 const f = (v) => { const s = String(+v); return /[.e]/.test(s) ? s : s + '.'; };
 const grid = (n, g) => `const vec2 ${n}_O=vec2(${f(g.x0)},${f(g.z0)}); const float ${n}_C=${f(g.cell)}; const ivec2 ${n}_N=ivec2(${g.w},${g.h}); const vec2 ${n}_S=vec2(${f(g.w * g.cell)},${f(g.h * g.cell)});\n`;
@@ -430,6 +431,7 @@ vec3 tour(vec3 P){ float a=atan(P.x-uTr0.x,uTr0.y-P.z)*uTr0.z; return vec3(a,P.y
 void manteau(vec3 P, vec2 p, float n3, float m, inout vec3 alb, inout vec3 mn, inout float cav, inout float mir, inout float spec){ float y=dot(uTr1,vec3(p-uTr0.xy,1.))-P.y, a=atan(p.y-uTr0.y,p.x-uTr0.x)/6.28319, q=y+.10*n3+.05*mt(0.,vec2(a*18.6,y*.2),3.1,vec2(1.,0.),1.).z, w=max(FP*1.3,.012), cr=0., te=0.;
   for(int i=0;i<4;i++){ float h=i==0?.17:i==1?.41:i==2?.58:.93, e=q-h; cr=max(cr,smoothstep(w+.022,w*.4,abs(e))*(i==1?1.:.65)); te+=step(0.,e)*(i==0?-.05:i==1?.07:i==2?-.09:.04); }
   vec4 f=mt(0.,vec2(a*18.8,y*.30),4.7,vec2(1.,0.),1.); float fi=smoothstep(w*1.2+.012,.0,abs(f.z-.12)/max(abs(f.x),.35))*smoothstep(.95,.1,y+1.6*max(0.,f.w-.45)); alb=mix(alb,vec3(.835,.865,.905)*(1.+te)*(1.-.16*cr),m); mn.y+=m*.35*cr; cav=mix(cav,.10+.30*cr+.55*fi,m); mir*=1.-m; spec*=1.-m; }
+${CHAUSSEE}
 
 vec3 pres(vec3 P){
   vec3 V=uCam-P; vec2 p=P.xz, uvN=(p-NEAR_O)/NEAR_S, gd=NEAR_S/vec2(1.,.75); float dist=length(V), alt=P.y/${f(S)}+${f(ALT0)}; V/=dist;
@@ -544,6 +546,7 @@ vec3 pres(vec3 P){
     float ig=1.-cover; alb=mix(q.rgb*q.rgb,alb,cover); mn=mn*cover+vec3(o.x,k.x*5.-2.5,o.y)*ig; rough=mix(q.a,rough,cover); spec=spec*cover+k.a*.125*ig; mir=mir*cover+k.z*1.6667*ig; cav=cav*cover+k.y*ig; wrap*=cover; om=mix(1.,om,cover);
   }
 
+  if(B.a>.01) chaussee(p,B.a,d,dn,alb,mn,rough,spec,mir,cav,gli,wrap);      // la route (world/route.js)
   alb*=1.-.50*trou;      // la roche du trou, humide et sombre
   // --- lumière ---
   vec3 N=normalize(N0+mn), H=normalize(L+V); float nl=dot(N,L), wr=.14*wrap, li=max(0.,(nl+wr)/(1.+wr))*smoothstep(-.10,.06,n0), ca=clamp(1.-cav,0.,1.);

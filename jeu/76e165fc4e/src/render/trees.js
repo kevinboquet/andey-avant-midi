@@ -445,7 +445,7 @@ function groupes(w) {
     let { x, z } = t, dens = 0; for (let a = 0; a < 6; a++) dens += clamp(w.canopy(x + Math.cos(a * 1.047) * 3.4, z + Math.sin(a * 1.047) * 3.4) * .44 / t.h - .15, 0, 1) / 6;
     const loin = smooth(80, 110, w.nearRoute(x, z).d), k = loin * (1 - smooth(.45, .9, dens)); let y = t.y, n = N(x, z);
     if (k > .02) { if (((t.seed * 613) % 1) < k * .85 * smooth(.47, .33, n)) continue; for (let i = 0; i < 4; i++) { const gx = N(x + e, z) - N(x - e, z), gz = N(x, z + e) - N(x, z - e), l = Math.hypot(gx, gz) + 1e-4, m = k * Math.min(1.7, l * 26) / l; x += gx * m; z += gz * m; } x += k * (((t.seed * 97) % 1) - .5) * 1.4; z += k * (((t.seed * 57) % 1) - .5) * 1.4; y = w.hf.height(x, z); n = N(x, z); }
-    out.push({ x, y, z, th: t.h, conifer: t.conifer, seed: t.seed, h: t.h * lerp(1, .55 + 1.0 * smooth(.3, .72, n), .35 + .65 * loin) });
+    if (k > .02 && w.chaussee.sur(x, z, .9)) continue; out.push({ x, y, z, th: t.h, conifer: t.conifer, seed: t.seed, h: t.h * lerp(1, .55 + 1.0 * smooth(.3, .72, n), .35 + .65 * loin) });
   }
   return out;
 }

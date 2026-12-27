@@ -179,7 +179,7 @@ class Son {
   phase(x, h, v, t) { const m = Math.floor(this.h1 - x) + x; if (m <= this.h0 || v < .15) return 0; this.cote = (Math.floor(m) & 1) === 0 ? 1 : -1; return t + Math.max(1e-4, (m - h) / v); }
   // Pas et glisse
   sol(p, g, dt, d, on, t, time) {
-    const P = this.P, ski = p.mode === 'ski', pied = p.mode === 'foot', type = p.type ?? 2, h = (p.stride || 0) * 2, dh = this.pas < 0 ? 0 : h - this.pas, ok = on && dh >= 0 && dh < 1.4 && !p.action && !p.airborne; this.cad += ((ok && dt > 0 ? Math.min(dh / dt, 7) : 0) - this.cad) * (1 - Math.exp(-d * 12)); if (this.pas < 0 || h < this.pas - .01) this.bout = h; this.pas = h;
+    const P = this.P, ski = p.mode === 'ski', pied = p.mode === 'foot', type = p.racle ? T.ROCK : p.type ?? 2, h = (p.stride || 0) * 2, dh = this.pas < 0 ? 0 : h - this.pas, ok = on && dh >= 0 && dh < 1.4 && !p.action && !p.airborne; this.cad += ((ok && dt > 0 ? Math.min(dh / dt, 7) : 0) - this.cad) * (1 - Math.exp(-d * 12)); if (this.pas < 0 || h < this.pas - .01) this.bout = h; this.pas = h;
     const n = Math.floor(h); if (n !== this.nPas) { this.nPas = n; this.vPas = this.var(.22); this.vTon = this.var(.13); } const phi = h - n, droite = (n & 1) === 0 ? 1 : -1, dur = DUR[type], v = this.cad, S = 'pas' + type; this.sp += ((p.airborne ? 0 : p.speed || 0) * on - this.sp) * (1 - Math.exp(-d * (p.airborne ? 60 : 16)));
     this.h0 = this.bout; this.h1 = ok && v > .15 ? h + v * d : h; this.bout = Math.max(this.bout, this.h1); let q;
     if (pied) { // la botte s'enfonce, le bâton d'en face pique

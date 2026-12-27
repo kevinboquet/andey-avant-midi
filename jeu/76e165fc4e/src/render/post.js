@@ -91,6 +91,6 @@ export class Post {
     camera.layers.set(FX); r.setRenderTarget(this.mix); r.render(scene, camera); camera.layers.mask = mask;
     let src = this.mix, w = this.w, h = this.h; for (let i = 0; i < LV; i++) { const u = this.down.uniforms, t = this.lv[i]; u.t.value = src.texture; u.px.value.set(1 / w, 1 / h); u.uFirst.value = i ? 0 : 1; this.draw(this.down, t); src = t; w = t.width; h = t.height; }
     for (let i = LV - 1; i > 0; i--) { const u = this.up.uniforms, t = this.lv[i]; u.t.value = t.texture; u.px.value.set(1 / t.width, 1 / t.height); this.draw(this.up, this.lv[i - 1]); }
-    this.u.tCol.value = this.mix.texture; this.u.tBloom.value = this.lv[0].texture; this._soleil(camera); this.draw(this.ivresse.passe(game, this.final, (x) => this.draw(x, null)), null); r.autoClear = ac;
+    this.u.tCol.value = this.mix.texture; this.u.tBloom.value = this.lv[0].texture; this._soleil(camera); this.draw(this.ivresse.passe(game, this.final, (x, c = null) => this.draw(x, c)), null); r.autoClear = ac;
   }
 }

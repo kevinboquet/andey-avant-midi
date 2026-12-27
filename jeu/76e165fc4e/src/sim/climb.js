@@ -15,7 +15,7 @@ export function kickWindow(p) { // demi-largeur de la fenêtre de conversion, en
 
 export function stepClimb(g, dt, inp) {
   const p = g.player, { hf } = g.world, o = hf.sample(p.x, p.z, g._o), sn = g.snow.sample(p.x, p.z, g._s), foot = p.mode === 'foot';
-  p.type = sn.type; p.depth = sn.eff; p.wet = sn.wet;
+  p.type = sn.type; p.depth = sn.eff; p.wet = sn.wet; p.racle = sn.route > .3;
   const tanS = Math.hypot(o.gx, o.gz), slope = Math.atan(tanS) * DEG, up = Math.atan2(o.gx, -o.gz);
   if (g.stepAction(dt, inp, o, up, slope)) return;
 

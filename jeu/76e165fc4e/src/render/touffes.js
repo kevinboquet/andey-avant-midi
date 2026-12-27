@@ -56,7 +56,7 @@ export class TouffesView {
     const S = p.S; if (!p.su) { p.su = true; for (let k = 0; k < CAP; k++) { const x = x0 + ou[k * 2], z = z0 + ou[k * 2 + 1]; hf.sample(x, z, o); S[k * 4] = o.y; S[k * 4 + 1] = o.gx; S[k * 4 + 2] = o.gz; S[k * 4 + 3] = snow.detailAt(x, z) - .5; } }
     const st = this.st, A = p.A, B = p.B; let n = 0, lo = 1e9, hi = -1e9; for (let k = 0; k < CAP; k++) {
       const x = x0 + ou[k * 2], z = z0 + ou[k * 2 + 1], u = (x - SNOW.x0) / C - .5, v = (z - SNOW.z0) / C - .5, d = snow._bil(snow.depth, u, v), e = d + S[k * 4 + 3] * DETAIL_AMP * clamp(1.6 - d * 2.2, .15, 1) - .04; if (e > .085) continue;
-      const c = (Math.round(v) * W + Math.round(u)) * 4, bas = Math.hypot(S[k * 4 + 1], S[k * 4 + 2]); if (st[c] > 92 || st[c + 1] > 176 || bas > 1.1) continue;    // ni sur la roche, ni dans le lit du ruisseau, ni sur les parois
+      const c = (Math.round(v) * W + Math.round(u)) * 4, bas = Math.hypot(S[k * 4 + 1], S[k * 4 + 2]); if (snow.texB[c + 3] > 128 || st[c] > 92 || st[c + 1] > 176 || bas > 1.1) continue;    // ni sur la roche, ni dans le lit du ruisseau, ni sur les parois
       const h = hash2(p.i * 131 + k, p.j, 77), y = S[k * 4] + Math.min(1.1, d * .45) - .012; A[n * 4] = x; A[n * 4 + 1] = y; A[n * 4 + 2] = z; A[n * 4 + 3] = k / CAP; B[n * 4] = S[k * 4 + 1]; B[n * 4 + 1] = S[k * 4 + 2]; B[n * 4 + 2] = e; B[n * 4 + 3] = (.72 + .75 * h * h + (h > .97 ? .3 : 0)) * (1 - .8 * S[k * 4 + 3]); n++; lo = Math.min(lo, y); hi = Math.max(hi, y);
     }
     p.n = n; if (!n) return; p.r.count = n * 4; p.a.updateRanges[0] = p.b.updateRanges[0] = p.r; p.a.needsUpdate = p.b.needsUpdate = true; p.box.min.set(x0 - .3, lo - .1, z0 - .3); p.box.max.set(x0 + PAVE + .3, hi + .4, z0 + PAVE + .3);

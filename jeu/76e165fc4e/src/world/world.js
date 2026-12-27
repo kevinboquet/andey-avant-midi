@@ -4,9 +4,10 @@ import { Heightfield } from './heightfield.js';
 import { mulberry, fbm, clamp, smooth } from '../core/noise.js';
 import { dedans, placer } from './chalets.js';
 import { BATIMENTS } from './batiments.js';
+import { Chaussee } from './route.js';
 
 // Itinéraire (Lambert-93) : la trace de randonnée à ski publiée par l'IGN (couche TRACES.RANDO.HIVERNALE, relevée le 27/12/2026), la voie normale du versant est
-// décrite par le topo Skitour 421. Parking des Chavannes, prairie de l'ancien téléski, les Nants, les Maisonnettes, la Pêche, plein ouest juste avant le plateau de Solaison, puis la croupe est jusqu'à la Vierge.
+// décrite par le topo Skitour 421. Parking des Chavannes, prairie du premier ancien téléski, les Nants, les Maisonnettes, la Pêche, plein ouest juste avant le plateau de Solaison, puis la croupe est jusqu'à la Vierge.
 // Trois points seulement s'en écartent, de 9 à 10 m vers le nord, au petit ressaut de 1720 m : la trace y frôle un puits de lapiaz de 13 m de large dont la paroi dépasse 60 degrés
 export const ROUTE_L93 = [
   [966280, 6555259], [966238, 6555231], [966106, 6555116], [965797, 6554902], [965781, 6554883], [965774, 6554859], [965777, 6554834],
@@ -31,6 +32,7 @@ export class World {
     this.route = ROUTE_L93.map(P); let s = 0;
     this.route.forEach((p, i) => { if (i) s += Math.hypot(p.x - this.route[i - 1].x, p.z - this.route[i - 1].z); p.s = s; p.alt = toAlt(p.y); });
     this.routeLen = s; this.start = this.route[0];
+    const bois = this._trees(); this.chaussee = new Chaussee(this, ROUTE_L93); for (const p of [...this.route, ...bois]) { p.y = this.hf.height(p.x, p.z); if (p.alt) p.alt = toAlt(p.y); }   // les routes taillent le relief : avant toute autre lecture de hauteur, mais après le tirage des arbres, qui ne bouge pas
     const m = raw.meta, V = P(VIERGE_L93); this.cime = P([m.summit.E, m.summit.N]);   // cime : le point haut, 1877 m
     this.summit = P([VIERGE_L93[0] + 8.4, VIERGE_L93[1] - 3.2]); this._v = V;         // summit : la fin de la montée, aux pieds de la Vierge, côté visage
     // Au sommet, la Vierge d'Andey, h du sol au sommet du voile ; « pied » : là où l'on s'arrête, à deux mètres d'elle. Un peu plus bas, la croix de fer
@@ -40,19 +42,20 @@ export class World {
     this.holePole = { x: this.hole.x + this.hole.r * .95, z: this.hole.z + this.hole.r * .75 }; this.holePole.y = this.hf.height(this.holePole.x, this.holePole.z);
     // Plaque à vent dans la grande pente, 28 à 32 degrés, au nord de la trace : en travers de la ligne directe de la Pêche au sommet, hors de portée de lacets de 6 u
     this.slab = { ...P([965021, 6554643]), rx: 47 * S, rz: 43 * S }; this._eaux();
-    this.chalets = placer(this); this.trees = this._space(this._trees(), 1.35).filter((t) => !this.chaletNear(t.x, t.z, Math.min(3, 1.3 + .13 * t.h))); this._hash(); this.poles = this._poles(); this._gouffre();
+    this.chalets = placer(this); this.trees = this._space(bois, 1.35).filter((t) => !this.chaletNear(t.x, t.z, Math.min(3, 1.3 + .13 * t.h)) && !this.chaussee.sur(t.x, t.z, .9)); this._hash(); this.poles = this._poles(); this._gouffre();
   }
   _eaux() { // l'analyse du relief met de l'eau dans chaque creux : près de la trace, seuls restent les vrais ruisseaux
     const { w, h, cell, x0, z0 } = SNOW, st = this.stat, L = EAUX_L93.map((l) => l.map(([E, N]) => [toX(E), toZ(N)])); if (!st) return;
     for (let k = 0; k < w * h; k++) { if (!st[k * 4 + 1]) continue; const x = x0 + (k % w + .5) * cell, z = z0 + ((k / w | 0) + .5) * cell; if (this.nearRoute(x, z).d > 65) continue; let d = 99; for (const l of L) for (let i = 1; i < l.length; i++) { const [ax, az] = l[i - 1], ux = l[i][0] - ax, uz = l[i][1] - az, t = clamp(((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz)); d = Math.min(d, Math.hypot(x - ax - ux * t, z - az - uz * t)); } if (d > 9) st[k * 4 + 1] = 0; }
   }
   _sansToits() { // la canopée LiDAR prend les toits pour des arbres : on les efface
-    const { w, h, cell, x0, z0 } = SNOW, c = this.canopyMap; for (const [E, N, l, b] of BATIMENTS) { const r = Math.hypot(l, b) / 2 * S + cell, x = toX(E), z = toZ(N), i0 = Math.max(0, Math.floor((x - r - x0) / cell)), i1 = Math.min(w - 1, Math.floor((x + r - x0) / cell)), j0 = Math.max(0, Math.floor((z - r - z0) / cell)), j1 = Math.min(h - 1, Math.floor((z + r - z0) / cell)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) c[j * w + i] = 0; }
+    const { w, h, cell, x0, z0 } = SNOW, c = this.canopyMap; for (const o of BATIMENTS) { const [E, N, l, b] = o[7] || o, r = Math.hypot(l, b) / 2 * S + cell, x = toX(E), z = toZ(N), i0 = Math.max(0, Math.floor((x - r - x0) / cell)), i1 = Math.min(w - 1, Math.floor((x + r - x0) / cell)), j0 = Math.max(0, Math.floor((z - r - z0) / cell)), j1 = Math.min(h - 1, Math.floor((z + r - z0) / cell)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) c[j * w + i] = 0; }
   }
   chaletNear(x, z, r) { // chalet dont le mur est à moins de r
     if (!this._ch) { this._ch = new Map(); for (const o of this.chalets) { const R = Math.hypot(o.a, o.b) + 3; for (let i = Math.floor((o.x - R) / 8); i <= Math.floor((o.x + R) / 8); i++) for (let j = Math.floor((o.z - R) / 8); j <= Math.floor((o.z + R) / 8); j++) { const k = i * 4096 + j; (this._ch.get(k) || this._ch.set(k, []).get(k)).push(o); } } }
     for (const o of this._ch.get(Math.floor(x / 8) * 4096 + Math.floor(z / 8)) || []) if (dedans(o, x, z, Math.min(r, 3))) return o; return null;
   }
+  occupe(x, z, r) { return this.chaletNear(x, z, r) || this.chaussee.sur(x, z, r); }   // un mur ou une route : ni pierre, ni souche, ni branche
   _pose({ dx, dz, ...o }) { const x = this._v.x + dx, z = this._v.z + dz; return { x, z, y: this.hf.height(x, z) + .1, ...o }; }
   // Socle de la Vierge, fût de la croix ou mur d'un chalet à moins de r : le point ramené au bord, la normale et le haut de l'obstacle, sinon null
   butee(x, z, r) {
@@ -62,7 +65,7 @@ export class World {
       const nx = nu * s - nv * c, nz = nu * c + nv * s; return { x: x + nx * e, z: z + nz * e, nx, nz, haut: o.y + o.h };
     }
     const o = this.chaletNear(x, z, r); if (o) { // mur : on ressort par le côté le plus proche
-      const s = Math.sin(o.cap), c = -Math.cos(o.cap), dx = x - o.x, dz = z - o.z, u = dx * s + dz * c, v = dz * s - dx * c, qu = o.a + r - Math.abs(u), qv = o.b + r - Math.abs(v), nu = qu < qv ? Math.sign(u) || 1 : 0, nv = nu ? 0 : Math.sign(v) || 1, e = nu ? qu : qv, nx = nu * s - nv * c, nz = nu * c + nv * s; return { x: x + nx * e, z: z + nz * e, nx, nz, haut: o.y + o.h };
+      const s = Math.sin(o.cap), c = -Math.cos(o.cap), dx = x - o.x, dz = z - o.z, u = dx * s + dz * c, v = dz * s - dx * c, qu = o.a + r - Math.abs(u), qv = o.b + r - Math.abs(v), nu = qu < qv ? Math.sign(u) || 1 : 0, nv = nu ? 0 : Math.sign(v) || 1, e = nu ? qu : qv, nx = nu * s - nv * c, nz = nu * c + nv * s; return { x: x + nx * e, z: z + nz * e, nx, nz, haut: o.y + o.h + .5 * Math.min(o.a, o.b) };
     } return null;
   }
   // Le vide : les grandes parois (plus de 52 degrés d'un seul tenant sur 20 u de haut : l'échancrure et tout le bord nord et ouest, la barre au nord de la croupe), avec leurs vires et ce qui dépasse 44 degrés à moins de 5 u ; et les deux puits. Le skieur s'arrête au bord, il n'y tombe jamais
