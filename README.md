@@ -16,6 +16,7 @@ Il faut un navigateur récent, sur ordinateur ou sur téléphone. Sur téléphon
 | Conversion à la montée, saut à la descente | Espace | « Conversion » ou « Sauter » |
 | Déchausser, rechausser | E | « Déchausser » ou « Rechausser » |
 | Recommencer | R | appui tenu sur « Recommencer » |
+| Au sommet, le coup de génépi | O ou N | « Oui » ou « Non » |
 | Film de la partie | F | « Film » |
 | Couper le son | M | « Son » |
 | Masquer les commandes | H | |
