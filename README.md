@@ -39,7 +39,7 @@ Le jeu n’envoie rien : ni compte, ni statistiques, ni fichier pris sur un autr
 
 Relief : © IGN, LiDAR HD et RGE ALTI®, téléchargés le 26 décembre 2026, [Licence Ouverte Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/). Hors de France : SRTM (NASA/NGA). Le relief est réduit à 30 % dans les trois dimensions, donc les pentes sont exactes. Une seule retouche : un trou creusé sous le sommet, à 1855 m.
 
-Itinéraire : la voie normale du versant est, d’après la trace de randonnée à ski publiée par l’IGN et le topo n° 421 de Skitour. Elle s’en écarte de 10 m au plus, au petit ressaut de 1720 m. Chalets : places, tailles et orientations de la BD TOPO® de l’IGN. Leur façade est imaginée.
+Itinéraire : la voie normale du versant est, d’après la trace de randonnée à ski publiée par l’IGN et le topo n° 421 de Skitour. Elle s’en écarte de 10 m au plus, au petit ressaut de 1720 m. Chalets : places et orientations de la BD TOPO® de l’IGN, teinte des toits lue sur la BD ORTHO®. Ils sont agrandis, parfois écartés de la trace ou de la route, et il en manque. Leur façade est imaginée. Routes : la D186A, que la trace traverse aux Nants, et la route des Chavannes, d’après la BD TOPO®, élargies.
 
 Rendu 3D : [three.js](https://threejs.org/), licence MIT. Détails dans [LICENCES.md](LICENCES.md).
 
