@@ -20,7 +20,8 @@ await etape('La neige se pose', .44); const snow = new Snow(world), game = new G
 // L'écran ne reçoit que la dernière passe, un quad : l'anticrénelage et la profondeur du canvas ne servent qu'à ?post=0
 const nu = Q.get('post') === '0', NET = [1.25, 1.12, 1, .88, .76].map((v) => Math.min(v, devicePixelRatio)); let net = 0;
 // Téléphone : la finesse (points de l'image par point de l'écran) part de 1,5, puis suit ce que la carte tient (render/regime.js)
-const regime = LEGER ? new Regime([.8, .9, 1, 1.15, 1.3, 1.5, 1.7, 1.9, 2.1].filter((v) => v <= Math.max(1, devicePixelRatio)), Math.min(5, devicePixelRatio >= 1.5 ? 5 : 2)) : null;
+// Au-delà de 1,27 million de points (1,9 sur un écran de 874 x 402), un grand écran ne montre plus la différence et chaque point pèse 49 octets sur la carte (cibles, anticrénelage, écran)
+const regime = LEGER ? new Regime([.8, .9, 1, 1.15, 1.3, 1.5, 1.7, 1.9, 2.1].filter((v) => v <= Math.max(1, devicePixelRatio) && (v <= 1.5 || v * v * screen.width * screen.height <= 1.27e6)), Math.min(5, devicePixelRatio >= 1.5 ? 5 : 2)) : null;
 function peintre() { const r = new THREE.WebGLRenderer({ canvas, antialias: nu, depth: nu, powerPreference: 'high-performance' }); canvas.addEventListener('webglcontextlost', perte); r.setPixelRatio(Q.has('dpr') ? num('dpr', 1) : regime ? regime.finesse : NET[net]); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = .92;
   // Chrome demande à la carte, sans attendre, si chaque programme est lié. Une matière de cuisson supprimée avant la réponse lève une erreur 1281, relevée bien plus tard et n'importe où : on ne supprime qu'une fois la réponse venue
   const gl = r.getContext(), ote = gl.deleteProgram, X = gl.getExtension('KHR_parallel_shader_compile'); gl.deleteProgram = (p) => { if (X && !gl.isContextLost() && !gl.getProgramParameter(p, X.COMPLETION_STATUS_KHR)) setTimeout(() => gl.deleteProgram(p), 250); else ote.call(gl, p); };

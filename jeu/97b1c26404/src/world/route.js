@@ -83,12 +83,15 @@ export const nu = (route, d) => route * smooth(.38, .16, d);
 // Dessin, dans pres() : a = texB.a, d = épaisseur, dn = les quatre bruits. Deux ornières de goudron mouillé, neige tassée et sale entre elles et sur les bords, bavures de fonte
 export const CHAUSSEE = /* glsl */`
 float axe(ivec2 q){ float b=floor(texelFetch(tSnowB,q,0).a*255.+.5), s=mod(b,2.); return (1.-(b-s)/254.)*(s>.5?${LOIN}:-${LOIN}); }      // distance signée, en demi-largeurs
-void chaussee(vec2 p, float a, float d, vec4 dn, inout vec3 alb, inout vec3 mn, inout float rough, inout float spec, inout float mir, inout float cav, inout float gli, inout float wrap){
+// Fondue dans le sol nu tassé (sol) et dans la part de neige (cover), avant le calcul de la neige : rien de plus à garder en vie, donc rien à payer là où il n'y a pas de route. La neige tassée garde
+// une part du relief de la neige, sa teinte est corrigée d'autant (S : neige moyenne) ; sous le goudron nu cover tombe à zéro et la neige n'est pas calculée du tout
+void chaussee(vec2 p, float a, float d, vec4 dn, inout uvec3 sol, inout float cover){
   float t=(1.-a)*${LOIN}; if(t<1.1){ vec2 u=(p-NEAR_O)/${SNOW.cell.toFixed(4)}-.5; ivec2 i=ivec2(floor(u)); u=fract(u); t=abs(mix(mix(axe(i),axe(i+ivec2(1,0)),u.x),mix(axe(i+ivec2(0,1)),axe(i+ivec2(1,1)),u.x),u.y)); }
-  float k=clamp(FP*.6,.02,.5), q=t+.10*dn.w+.09*dn.z, m=smoothstep(1.07+k,.95-k,q);
-  alb*=1.-vec3(.20,.225,.26)*smoothstep(2.05,1.05,q)*(1.-m)*clamp(.55+1.1*dn.z+.9*dn.w,0.,1.);      // projections sur le bourrelet
-  if(m<=0.) return;
-  float g=smoothstep(.38,.16,d), l=mt(0.,vec2(t*3.1,.09*(p.x+p.y)),2.7,vec2(1.,0.),1.).z, e=abs(t-.40-.05*dn.y)+.10*dn.w+.07*l;      // l : filets dans le sens de la marche ; r : cordon de neige entre les roues
-  float o=smoothstep(.27+k,.13-k,e-.10*(g-.6)), b=smoothstep(.62,.95,t+.12*dn.z)*.9, r=smoothstep(.30,.12,t+.10*dn.w+.05*l), c=clamp(o+(1.-o)*smoothstep(.34,.56,.42*g+.55*dn.z+.55*l+.7*(dn.x-.5)-.42*b-.34*r-.10),0.,1.)*g;      // c : goudron nu
-  vec3 n=mix(vec3(.70,.715,.735),vec3(.40,.385,.365),clamp(.45+.8*dn.z+.7*l+.5*o,0.,1.)*.85), h=vec3(.050,.052,.057)*(.75+.5*dn.x);      // neige tassée et grise ; goudron mouillé
-  h=mix(h,vec3(.34,.345,.35),smoothstep(.55,.95,dn.x+.35*l+.2*dn.w)*.35); alb=mix(alb,mix(n,h,c),m); mn=mix(mn,vec3(mn.x,0.,mn.z)*mix(.55,.10,c),m); rough=mix(rough,mix(.62,.30,c),m); spec=mix(spec,mix(.012,.05,c),m); mir=mix(mir,mix(.02,.30,c*(.5+.5*o)),m); cav=mix(cav,.10*(1.-c)*o,m); gli*=1.-m; wrap*=1.-m*c; }`;
+  float k=clamp(FP*.6,.02,.5), q=t+.10*dn.w+.09*dn.z, m=smoothstep(1.07+k,.95-k,q), pr=smoothstep(2.05,1.05,q)*(1.-m)*clamp(.55+1.1*dn.z+.9*dn.w,0.,1.), o=0., c=0., g=smoothstep(.38,.16,d); if(m+pr<=0.) return;      // pr : projections sur le bourrelet
+  vec3 T=vec3(0.); if(m>0.){ float l=mt(0.,vec2(t*3.1,.09*(p.x+p.y)),2.7,vec2(1.,0.),1.).z, e=abs(t-.40-.05*dn.y)+.10*dn.w+.07*l;      // l : filets dans le sens de la marche ; r : cordon de neige entre les roues
+    o=smoothstep(.27+k,.13-k,e-.10*(g-.6)); float b=smoothstep(.62,.95,t+.12*dn.z)*.9, r=smoothstep(.30,.12,t+.10*dn.w+.05*l); c=clamp(o+(1.-o)*smoothstep(.34,.56,.42*g+.55*dn.z+.55*l+.7*(dn.x-.5)-.42*b-.34*r-.10),0.,1.)*g;      // c : goudron nu
+    vec3 n=mix(vec3(.70,.715,.735),vec3(.40,.385,.365),clamp(.45+.8*dn.z+.7*l+.5*o,0.,1.)*.85), h=vec3(.050,.052,.057)*(.75+.5*dn.x);      // neige tassée et grise ; goudron mouillé
+    h=mix(h,vec3(.34,.345,.35),smoothstep(.55,.95,dn.x+.35*l+.2*dn.w)*.35); T=mix(n,h,c); }
+  const vec3 S=vec3(.835,.85,.873); vec4 A=detasse(sol.x), B=detasse(sol.z); vec3 f=1.-vec3(.20,.225,.26)*pr; float v=1.-m, nu=(1.-cover)*v, c1=cover*(v*(1.-.26*pr)+m*max(min(.55-.6*c,1.12*T.b-.07),0.)), i=1./max(1.-c1,1e-3);
+  sol=uvec3(tasse(vec4(sqrt(max(((cover*v*f-c1)*S+nu*f*A.rgb*A.rgb+m*T)*i,0.)),((cover*v-c1)*.6+nu*A.a+m*mix(.62,.30,c))*i)),packHalf2x16(unpackHalf2x16(sol.y)*nu*i),
+    tasse(vec4((B.x-.5)*nu*i+.5,(nu*B.y+m*.10*(1.-c)*o)*i,(nu*B.z+m*.6*mix(.02,.30,c*(.5+.5*o)))*i,(nu*B.w+m*8.*mix(.012,.05,c))*i))); cover=c1; }`;

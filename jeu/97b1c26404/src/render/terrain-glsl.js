@@ -404,11 +404,18 @@ vec2 pente_eau(vec2 uv, float w){ vec2 k=1.2/NEAR_S; return (w-vec2(textureLod(t
 // Bruit fin moyenné sur la longueur du pixel : vu en rasant, un seul point par ligne ferait des hachures. D : grand axe du pixel
 float etale(vec2 p, vec2 D, float n){ return .4*n+.2*(detailAt(p+D*.22)+detailAt(p-D*.22))+.1*(detailAt(p+D*.45)+detailAt(p-D*.45)); }
 ${HERBE}
-// Roche : pierres éparses prises dans l'herbe sur les pentes douces (les vrais blocs sont des objets, props.js), calcaire lu en façade sur les raides (cl). -> perturbation de normale ; h = hauteur (> 0 : sur une pierre), teinte, creux.
-vec3 roche(vec3 P, vec2 p, vec3 Ng, float cl, float n2, float n3, out vec3 h){ vec3 r=vec3(0.); h=vec3(-1.,.5,0.); vec2 o=p-uTr0.xy; if(dot(o,o)<2.9*uTr0.z*uTr0.z){ float a=atan(-o.x-o.y*.3,o.y-o.x*.3)*uTr0.z; P=vec3(a,P.y,a); }   // paroi du trou : déroulée, sans raccord en vue
+// Falaise de calcaire, lue de face : u le long de la paroi, P.y = hauteur dans les bancs. Le motif glisse de côté à mesure qu'il monte, sans à-coup : il ne s'empile pas, les lits restent droits et les cassures penchent.
+// k : 0 paroi nord ou sud, 1 est ou ouest ; entre les deux un fondu, où les lits sont à la même hauteur : pas de couture dans les angles. r += perturbation de normale
+// Plancher d'un texel et demi sur l'empreinte : de tout près, sinon, le bord d'un lit monte en marches d'escalier. Une constante, pas FP : un nombre de plus gardé en vie ici coûte 0,4 ms sur toutes les vues, même sans falaise
+vec4 paroi(vec3 P, float Z, float k, float a, inout vec3 r){ float v=P.y/Z, o=.23*v+.15*sin(2.4*v+Z); const float e=1.4/${TILE}.; vec4 t=vec4(0.);
+  if(k<1.){ vec4 b=lire(textureGrad(tMat,vec3(P.x/Z+o,v,7.),PX.xy/Z+e*sign(PX.xy),PY.xy/Z+e*sign(PY.xy)),7.)*(1.-k); t+=b; r.xy-=b.xy*(a/Z); }
+  if(k>0.){ vec4 b=lire(textureGrad(tMat,vec3(P.z/Z+o+.37,v,7.),PX.zy/Z+e*sign(PX.zy),PY.zy/Z+e*sign(PY.zy)),7.)*k; t+=b; r.zy-=b.xy*(a/Z); } return t; }
+// Roche : pierres éparses prises dans l'herbe sur les pentes douces (les vrais blocs sont des objets, props.js), calcaire lu en façade sur les raides (cl). -> perturbation de normale ; h = hauteur (> 0 : sur une pierre), teinte, creux ; bc : bancs clairs et sombres, épais (-0,5 à 0,5).
+vec3 roche(vec3 P, vec2 p, vec3 Ng, float cl, float n1, float n2, float n3, out vec3 h, out float bc){ vec3 r=vec3(0.); h=vec3(-1.,.5,0.); bc=0.; vec2 o=p-uTr0.xy; if(dot(o,o)<2.9*uTr0.z*uTr0.z){ float a=atan(-o.x-o.y*.3,o.y-o.x*.3)*uTr0.z; P=vec3(a,P.y,a); }   // paroi du trou : déroulée, sans raccord en vue
   if(cl<1.&&FP<.3){ vec4 a=mt(9.,p,3.7,vec2(.8,.6),.15); if(a.w<.72+.9*n3){ h=vec3(a.z,.35+.6*fract(a.w*7.3),smoothstep(.22,.0,a.z)*(1.-cl)); r=vec3(-a.x,0.,-a.y)*(1.-cl); } }
-  if(cl>0.){ bool x=abs(Ng.x)+.5*hsh(vec2(floor(P.y*4.5+2.*n3),7.))-.25>abs(Ng.z)*(1.+n2+.5*n3); vec3 q=vec3(0.); vec4 a=fac(7.,P,9.7,x,1.40,q), b=fac(7.,P+3.7,3.3,x,.30,q); r+=cl*q;   // chaque lit de roche change de façade à sa propre abscisse : pas de couture droite
-     h.y=mix(h.y,.5*a.w+.5*b.w,cl); h.z=max(h.z,cl*clamp(.98-.73*a.z-.60*b.z,0.,1.)); } return r; }
+  if(cl>0.){ float k=smoothstep(-.16,.16,abs(Ng.x)-abs(Ng.z)+.30*n2+.16*n3), y=P.y+pendage(p), fv=abs(PX.y)+abs(PY.y); vec3 q=vec3(0.), F=vec3(P.x,y+.9*n1+.24*n2,P.z);
+     vec4 a=paroi(F,21.7,k,2.35*mix(1.,.62,smoothstep(.06,.30,FP)),q), b=paroi(F+vec3(3.7),4.3,k,mix(.58,.17,smoothstep(.012,.06,FP)),q); a.zw=mix(vec2(.53,.5),a.zw,.86); r+=cl*q; bc=(.80*ban((F.y+1.6*n1)/7.1,fv/7.1)+.55*ban(F.y/2.3+7.,fv/2.3))*cl;
+     h.y=mix(h.y,.6*a.w+.4*b.w,cl); h.z=max(h.z,cl*clamp(.95-.95*a.z-.40*b.z,0.,1.)); } return r; }
 
 // Quatre valeurs de 0 à 1 dans un entier : le sol nu traverse le calcul de la neige sans encombrer les registres
 uint tasse(vec4 v){ uvec4 u=uvec4(clamp(v,0.,1.)*255.+.5); return u.x|u.y<<8|u.z<<16|u.w<<24; }
@@ -444,14 +451,15 @@ vec3 pres(vec3 P){
   // --- état du sol ---
   float d=depthAt(p), eff=effOf(d,n); vec4 st=textureGrad(tStat,uvN,DX/NEAR_S,DY/NEAR_S); float rock=st.r, water=st.g, canopy=st.b*25.;
   vec2 e=1.2/NEAR_S, gl=vec2(dl(uvN+vec2(e.x,0.))-dl(uvN-vec2(e.x,0.)),dl(uvN+vec2(0.,e.y))-dl(uvN-vec2(0.,e.y)))*(.45/2.4);
-  float lev=.50*smoothstep(3.2,1.6,dot(p-uTr0.xy,p-uTr0.xy)/(uTr0.z*uTr0.z))+.85*clamp(rock-.12,0.,.45), amp=${f(DETAIL_AMP)}*clamp(1.6-d*2.2,.15,1.), eb=coupe>0.?max(eff-.04,.4*smoothstep(.0,.2,coupe)):eff-.04, fg=0., lg=max(length(DX),length(DY)), tR=max(trou,max(smoothstep(1.05,1.30,steep+.25*n3+lev),smoothstep(.36,.54,rock+n3*.07))*(coupe>0.?1.-smoothstep(.5,.9,steep):1.)), mince=smoothstep(.15,.10,eb), loinc=smoothstep(-.42,.42,(d-.04)/amp), hl=0., cl=0.; vec4 hb=vec4(0.,0.,.43,.55); vec3 rr=vec3(0.), rh=vec3(.4,.5,0.); bool nu=mince>0.||(FP>.35&&loinc<.999);
+  float lev=.50*smoothstep(3.2,1.6,dot(p-uTr0.xy,p-uTr0.xy)/(uTr0.z*uTr0.z))+.85*clamp(rock-.12,0.,.45), amp=${f(DETAIL_AMP)}*clamp(1.6-d*2.2,.15,1.), eb=coupe>0.?max(eff-.04,.4*smoothstep(.0,.2,coupe)):eff-.04, fg=0., lg=max(length(DX),length(DY)), tR=max(trou,max(smoothstep(1.05,1.30,steep+.25*n3+lev),smoothstep(.36,.54,rock+n3*.07))*(coupe>0.?1.-smoothstep(.5,.9,steep):1.)), mince=smoothstep(.15,.10,eb), loinc=smoothstep(-.42,.42,(d-.04)/amp), hl=0., cl=0.; vec4 hb=vec4(0.,0.,.43,.55); vec3 rr=vec3(0.), rh=vec3(.4,.5,0.); float rb=0.; bool nu=mince>0.||(FP>.35&&loinc<.999);
   // La neige mince reste entre les touffes et se perd en traînées dans la pente ; les brins la percent. Le bord reste celui de la physique, à quelques centimètres de neige près
   if(nu&&FP<1.4){ if(lg>.12){ float m=smoothstep(.12,.30,lg); eb+=(etale(p,length(DX)>length(DY)?DX:DY,n)-n)*amp*m; }
     couche(steep>.02?-g:vec2(1.,0.),(n-.5)*.7+n3*.4); hb=touffes(p,2.9,.040); hl=trainee(p,5.1); { float sec=1.-smoothstep(.45,.66,water); fg=(.006+(hb.z-.43)*.10*sec+hl*.15*(.2+.8*sec))*mince; }
     if(water>.02) eb+=levre((1.-water)*${f(RIVE)}-.62-.30*n3,d,n2+.6*n1)*mince; }
   // Sur la roche, elle tient sur ce qui regarde le ciel : dessus des blocs, vires des falaises
-  if(tR>.001&&(nu||trou>0.)&&FP<4.){ cl=max(trou,smoothstep(.92,1.25,steep+.2*n3+lev)); float hiv=smoothstep(1090.,1230.,alt+90.*n2); vec3 Ng=normalize(vec3(-g.x,1.,-g.y)); rr=roche(P,p,Ng,cl,n2,n3,rh);
-    mince=max(mince,trou)*tR; fg=mix(fg,eb+(mix(.87,.735,smoothstep(.85,1.5,steep))-normalize(Ng+rr).y+.10*n3-.10*n2)*.5+(1.-hiv),cl*mince); }
+  if(tR>.001&&(nu||trou>0.)&&FP<4.){ cl=max(trou,smoothstep(.92,1.25,steep+.2*n3+lev)); float hiv=smoothstep(1090.,1230.,alt+90.*n2); vec3 Ng=normalize(vec3(-g.x,1.,-g.y)); rr=roche(P,p,Ng,cl,n1,n2,n3,rh,rb);
+    mince=max(mince,trou)*tR; fg=mix(fg,eb+(mix(.87,.735,smoothstep(.85,1.5,steep))-normalize(Ng+rr).y+.10*n3-.10*n2-.16*n1-.18*rb)*.5+(1.-hiv),cl*mince); }
+  ao=mix(ao,.42+.58*ao,smoothstep(.85,1.6,steep)*(1.-trou));     // une paroi voit autant de nuages ou de neige éclairés que de ciel
   float eh=eb-fg, w=clamp((abs(dFdx(eh))+abs(dFdy(eh)))*.7,mix(.005,.0025,tR),.5), cover=mix(smoothstep(-w,w,eh)*mix(mix(.55,1.,smoothstep(.0,.055,eh)),1.,max(tR,smoothstep(.45,.66,water))),loinc,smoothstep(.35,1.4,FP));
   // Relief du bord : la neige finit en petite marche arrondie, au ras des touffes. Du côté opposé à la lumière elle fait une fine ombre sur l'herbe
   float el=smoothstep(.5,.12,FP)*smoothstep(.16,.0,eh)*(1.-tR), lis=0.; if(el>0.&&eh>-.06){ float h=max(FP,.05); vec2 de=vec2(detailAt(p+vec2(h,0.))-n,detailAt(p+vec2(0.,h))-n)/h*amp;
@@ -461,10 +469,12 @@ vec3 pres(vec3 P){
   // --- sol nu : calculé avant la neige, tassé dans trois entiers (packSnorm2x16, lui, coûte 0,4 ms sur Metal) ---
   uvec3 sol=uvec3(0u); if(cover<.999){
     vec3 c=vec3(0.); vec2 s=vec2(0.); vec3 m3=vec3(0.); float gr=.85, gsp=0., gm=0., gc=0., ro=0.;
-    if(tR>.001){ // calcaire gris clair, patiné de lichen, sombre dans les creux
+    if(tR>.001){ // calcaire : pierres du pré patinées de lichen, sombres dans les creux ; paroi gris clair en bancs, coulures d'eau, un peu d'ocre sous les surplombs
       vec3 h=rh, Ng=normalize(vec3(-g.x,1.,-g.y)); m3=rr; ro=tR*mix(smoothstep(-FP*2.-.02,FP*2.+.02,h.x),1.,cl);
       c=mix(vec3(.125,.122,.116),vec3(.40,.380,.335),clamp(.16+.62*h.y+.64*n2*cl+.25*(h.x-.4),0.,1.)); c=mix(c,c*vec3(.60,.58,.47),smoothstep(.12,.5,n3+.6*(h.y-.5))*.55);
-      c*=(1.-.52*h.z)*clamp(1.+.85*(normalize(Ng+m3).y-Ng.y)+.40*dot(m3.xz,normalize(uSunDir.xz)),.58,1.5); gc=.5*h.z; if(trou>0.) c*=mix(1.,mix(1.9,.50,smoothstep(.2,3.6,dot(uTr1,vec3(p-uTr0.xy,1.))-P.y+n2)),trou); }   // calcaire lavé sous la lèvre, noir vers le fond
+      if(cl>0.){ float co=mt(0.,vec2(abs(Ng.x)>abs(Ng.z)?P.z:P.x,P.y*.11),6.1,vec2(1.,0.),1.).z; vec3 f=mix(vec3(.283,.294,.312),vec3(.600,.593,.576),clamp(.46+.55*(h.y-.5)+.80*rb+.45*n2+.25*n3,0.,1.));
+        f*=mix(vec3(1.),vec3(.50,.52,.55),smoothstep(.10,.42,co+.25*n3)*.65); f=mix(f,f*vec3(1.12,.98,.78),smoothstep(.08,.40,n3-.6*n2-.5*co)*.6); if(FP<.06) f*=1.+.55*smoothstep(.06,.02,FP)*mt(0.,vec2(P.x+P.z,P.y),.93,vec2(1.,0.),1.).z; c=mix(c,f,cl); }
+      c*=(1.-(.52-.18*cl)*h.z)*clamp(1.+.85*(normalize(Ng+m3).y-Ng.y)+.40*dot(m3.xz,normalize(uSunDir.xz)),.58,1.5); gc=.5*h.z; if(trou>0.) c*=mix(1.,mix(1.1,.30,smoothstep(.2,3.6,dot(uTr1,vec3(p-uTr0.xy,1.))-P.y+n2)),trou); }   // calcaire lavé sous la lèvre, noir vers le fond
     if(ro<.999){ // herbe couchée par la neige : paille claire, brins bruns, terre dans les vides
       float h=clamp(hb.z*1.15,0.,1.), wt=smoothstep(-.07,.0,eh);
       vec3 v=herbe(h,hb.w,clamp(.54+(1.1*n2+.9*n3+1.1*hl)*mix(1.,.55,smoothstep(.08,.35,lg)),0.,1.),smoothstep(.02,.45,n1-n3*.6+.3*hl)*.7,wt);
@@ -482,6 +492,7 @@ vec3 pres(vec3 P){
     }
     sol=uvec3(tasse(vec4(sqrt(c),gr)),packHalf2x16(m3.xz-s),tasse(vec4(m3.y*.2+.5,gc,gm*.6,gsp*8.)));
   }
+  { float a=textureLod(tSnowB,uvN,0.).a; if(a>.17) chaussee(p,a,d,dn,sol,cover); }      // la route (world/route.js) : lue ici et nulle part avant, un seul nombre de plus gardé en vie coûte 0,3 ms
   // --- état de la neige ---
   float kb=smoothstep(.12,.20,FP); vec4 A=vec4(0.), B=A; if(kb<1.){ A=cubic(tSnowA,p)*(1.-kb); B=cubic(tSnowB,p)*(1.-kb); } if(kb>0.){ A+=textureLod(tSnowA,uvN,0.)*kb; B+=textureLod(tSnowB,uvN,0.)*kb; }
   float wet=A.g, crust=A.b, wind=A.a, slab=B.r, press=B.g, debris=B.b+.24*smoothstep(4.4,2.2,length((p-uSom)*vec2(.85,1.15))+1.9*n3+1.2*n2);   // aux pieds de la Vierge, tout le monde a piétiné
@@ -546,12 +557,11 @@ vec3 pres(vec3 P){
     float ig=1.-cover; alb=mix(q.rgb*q.rgb,alb,cover); mn=mn*cover+vec3(o.x,k.x*5.-2.5,o.y)*ig; rough=mix(q.a,rough,cover); spec=spec*cover+k.a*.125*ig; mir=mir*cover+k.z*1.6667*ig; cav=cav*cover+k.y*ig; wrap*=cover; om=mix(1.,om,cover);
   }
 
-  if(B.a>.01) chaussee(p,B.a,d,dn,alb,mn,rough,spec,mir,cav,gli,wrap);      // la route (world/route.js)
   alb*=1.-.50*trou;      // la roche du trou, humide et sombre
   // --- lumière ---
   vec3 N=normalize(N0+mn), H=normalize(L+V); float nl=dot(N,L), wr=.14*wrap, li=max(0.,(nl+wr)/(1.+wr))*smoothstep(-.10,.06,n0), ca=clamp(1.-cav,0.,1.);
   vec3 S=atmosDirect(jour*(jour>.01?castShadow(P,N0):1.)); ao=mix(1.,ao,.85); om=.12+.88*om;
-  float gris=cover*(1.-jour)*clamp(dot(N.xz-N0.xz,uCote)*2.6,-.12,.15); vec3 amb=ciel(N,N0)*(1.+gris*vec3(1.18,1.,.76))*ao*mix(1.,ca,.8), col=alb*(amb+S*li*om*mix(1.,ca,.5)); col+=alb*alb*wrap*S*vec3(.30,.55,.80)*.10*om*smoothstep(-.35,.25,nl)*(1.-smoothstep(.1,.6,nl));       // diffusion sous la surface, près du terminateur
+  float gris=min(1.,1.8*cover)*(1.-jour)*clamp(dot(N.xz-N0.xz,uCote)*2.6,-.12,.15); vec3 amb=ciel(N,N0)*(1.+gris*vec3(1.18,1.,.76))*ao*mix(1.,ca,.8), col=alb*(amb+S*li*om*mix(1.,ca,.5)); col+=alb*alb*wrap*S*vec3(.30,.55,.80)*.10*om*smoothstep(-.35,.25,nl)*(1.-smoothstep(.1,.6,nl));       // diffusion sous la surface, près du terminateur
   float fr=pow(1.-max(dot(N,V),0.),5.), ra=clamp(rough+FP*.12,.06,1.), a2=ra*ra; a2*=a2; float nh=max(dot(N,H),0.), dd=nh*nh*(a2-1.)+1.;
   if(spec>.0005){ float e=spec*(.35+.65*pow(1.-max(dot(V,H),0.),3.)*6.)*a2/(dd*dd+1e-6)*max(nl,0.); if(gel>0.) e=min(e,.05)+min(e,.65)*gel; col+=S*om*min(e,9.); }     // glace : le reflet se brise en paillettes, une par grain, au lieu d'une plaque blanche
   if(mir>.001){ vec3 R=reflect(-V,normalize(mix(N0,N,.75))); R.y=abs(R.y); col=mix(col,skyR(R)*ao,clamp(mir*(.10+.90*fr),0.,1.)); }

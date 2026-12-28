@@ -8,6 +8,7 @@ import { TACTILE, portrait } from '../core/ecran.js';
 import { Aide, CSS_AIDE } from './aide.js';
 import { Portrait } from './portrait.js';
 import { Question } from './genepi.js';
+import { Siege, boite, corps } from './place.js';
 
 const NB = '\u00a0', FIN = '\u202f', ok = Number.isFinite;       // espaces insécables, large et fine
 export const fmtAlt = (v) => { const n = Math.round(v), s = String(Math.abs(n)); return (n < 0 ? '−' : '') + s.replace(/\B(?=(\d{3})+$)/g, FIN); };
@@ -47,8 +48,9 @@ const CSS = `
 const CSS_TACTILE = `
 #ui.tactile .hud{left:max(12px,env(safe-area-inset-left,0px));top:max(8px,env(safe-area-inset-top,0px));padding:3px 9px;line-height:1.15}#ui.tactile .hud b{font-size:22px}#ui.tactile .hud span{font-size:17px}
 #ui.tactile.compte .hud{opacity:0}
-#ui .titre span{display:block;margin-top:4px;font-size:16px;letter-spacing:0}
-#ui.tactile .dit div{max-width:250px}
+#ui.tactile .titre{left:50%;right:auto;top:max(15vh - 9px,62px);transform:translateX(-50%);width:max-content;padding:9px 20px 11px;border-radius:8px;background:${PLAQUE};color:#fff!important;text-shadow:none!important}
+#ui .titre span{display:block;margin-top:2px;font-size:16px;letter-spacing:0}
+#ui.tactile .dit div{max-width:250px;transform:translateX(calc(-50% + var(--dx,0px)))}
 #ui.tactile button{height:44px;padding:0 16px;font-size:15px;white-space:nowrap}
 #ui.tactile .fin{--b:max(10px,env(safe-area-inset-bottom,0px));--h:min(100vh - 10px - var(--b),620px);inset:0;width:auto;transform:translateY(14px);display:flex;align-items:center;justify-content:center;padding:10px max(12px,env(safe-area-inset-right,0px)) var(--b) max(12px,env(safe-area-inset-left,0px))}
 @supports (height:1dvh){#ui.tactile .fin{--h:min(100dvh - 10px - var(--b),620px)}}
@@ -94,26 +96,38 @@ class Fond {
 
 // Ce que dit le papi : une ligne au-dessus de sa tête, 3 à 4 s. Elle se tait s'il sort du champ ou passe derrière le relief
 class Bulle {
-  constructor(ctx) { this.ctx = ctx; this.place = ctx.tactile?.cadre; this.v = new Vector3(); this.s = new Vector3(); this.e = el('div', 'dit', ctx.uiRoot); this.t = el('div', '', this.e, ' ').firstChild; this.e.setAttribute('aria-live', 'polite'); this.reste = 0; this.x = NaN; this.y = 0; this.l = this.h = 0; this._vu = this._dec = false; }
+  constructor(ctx) { this.ctx = ctx; this.place = ctx.tactile?.cadre; this.v = new Vector3(); this.s = new Vector3(); this.e = el('div', 'dit', ctx.uiRoot); this.t = el('div', '', this.e, ' ').firstChild; this.e.setAttribute('aria-live', 'polite'); this.siege = this.place && new Siege(this.e, 100); this.reste = 0; this.x = NaN; this.y = 0; this.l = this.h = 0; this._vu = this._dec = false; }
   reset() { this.reste = 0; this.voir(false); }
-  voir(v) { if (this._vu !== v) { this._vu = v; this.e.classList.toggle('vu', v); if (!v) this.x = NaN; } }
-  update(dt, g, cam, aide) {
+  voir(v) { if (this._vu !== v) { this._vu = v; this.e.classList.toggle('vu', v); if (!v) { this.x = NaN; this.siege?.lever(); } } }
+  update(dt, g, cam, aide, question) {
     if (g !== this.ctx.game) return this.reset();                               // le film rejoue une partie : il n'a pas de voix
-    for (const e of g.events) if (e.type === 'papi') { this.t.data = e.text.replace(/ ([?!:;»])/g, FIN + '$1'); this.reste = Math.min(4, 2.6 + e.text.length / 42); this.l = this.e.firstChild.offsetWidth / 2; this.h = this.e.firstChild.offsetHeight; this.x = NaN; }
+    for (const e of g.events) if (e.type === 'papi') { this.t.data = e.text.replace(/ ([?!:;»])/g, FIN + '$1'); this.reste = Math.min(4, 2.6 + e.text.length / 42); if (this.place) { this._serrer(); this.siege.lever(); } this.l = this.e.firstChild.offsetWidth / 2; this.h = this.e.firstChild.offsetHeight; this.x = NaN; }
     if (this.reste <= 0) return; if (g.phase === 'end') this.reste = Math.min(this.reste, .6); this.reste -= dt; const p = g.papi; if (this.reste <= 0 || !p) return this.reset();
     const W = innerWidth, H = innerHeight, c = cam.position, v = this.v.set(p.x, p.y + 1.94, p.z), d = v.distanceTo(c), bout = Math.min(1, 1 - .6 / d); let ok = d < 90; const hf = this.ctx.world.hf;
     for (let i = 1; i < 14 && ok; i++) { const t = i / 14 * bout; if (hf.height(c.x + (p.x - c.x) * t, c.z + (p.z - c.z) * t) > c.y + (v.y - c.y) * t + .1) ok = false; }
     { const V = this.ctx.world.vierge, a = p.x - c.x, b = p.z - c.z, u = clamp(((V.x - c.x) * a + (V.z - c.z) * b) / (a * a + b * b)); if (u < 1 && Math.hypot(c.x + a * u - V.x, c.z + b * u - V.z) < V.a * .8) ok = false; }   // ni derrière le socle de la Vierge
-    v.project(cam); let sx = (v.x * .5 + .5) * W, sy = (.5 - v.y * .5) * H; if (v.z > 1 || sx < -W * .02 || sx > W * 1.02 || sy < -H * .02 || sy > H * 1.1) ok = false; this.voir(ok); if (!ok) return;
-    const x0 = sx, y0 = sy, z = this.place; if (z) { sx = clamp(sx, Math.max(12, z.g) + this.l, W - Math.max(12, z.d) - this.l); sy = clamp(sy, z.mp + 30 + this.h, H * .8); } else { sx = Math.min(Math.max(sx, 18 + this.l), W - 18 - this.l); sy = Math.min(Math.max(sy, 40 + this.h), H * .8); if (sx - this.l < W * .17 && sy < H * .2 + this.h) sy = H * .2 + this.h; }   // ni sur l'altitude et l'heure, ni hors de l'écran
-    if (z && (sx - this.l < z.mg + 8 && sy > H - Math.max(12, z.b) - 90 || sx + this.l > z.md - 8 && sy > z.mh + 12)) sx = clamp(sx, z.mg + 8 + this.l, z.md - 8 - this.l);      // jamais sous un bouton : entre les deux blocs
+    v.project(cam); let sx = (v.x * .5 + .5) * W, sy = (.5 - v.y * .5) * H; if (v.z > 1 || sx < -W * .02 || sx > W * 1.02 || sy < -H * .02 || sy > H * 1.1) ok = false; this.voir(ok); if (!ok) return; if (this.place) return this._caser(dt, g, cam, aide, question, sx, sy);
+    const x0 = sx, y0 = sy; sx = Math.min(Math.max(sx, 18 + this.l), W - 18 - this.l); sy = Math.min(Math.max(sy, 40 + this.h), H * .8); if (sx - this.l < W * .17 && sy < H * .2 + this.h) sy = H * .2 + this.h;   // ni sur l'altitude et l'heure, ni hors de l'écran
     // Ni sur le skieur, ni sur sa jauge de souffle ou de conversion : au-dessus de lui si la place le permet, sinon du côté du papi
-    const q = this.s.set(g.player.x, g.player.y + .9, g.player.z), k = H / (2 * Math.tan(cam.fov * Math.PI / 360) * Math.max(1, c.distanceTo(q))); q.project(cam); const X = (q.x * .5 + .5) * W, Y = (.5 - q.y * .5) * H, a = aide.arc._vu ? k * .75 + 46 : k * .6, ga = X - (z ? a : k * .6), dr = X + a, ht = Math.min(Y - k * 1.2, aide.arc._vu ? Y - (z ? 58 : 44) : H), bs = Math.max(Y + k, Y + 40) + (aide.geste._vu ? 70 : 0), sur = () => sx + this.l > ga - 6 && sx - this.l < dr + 6 && sy - 22 > ht - 6 && sy - 22 - this.h < bs + 6;
-    if (sur() && ht + 16 > (z ? z.mp + 30 : 40) + this.h) sy = ht + 16;
+    const q = this.s.set(g.player.x, g.player.y + .9, g.player.z), k = H / (2 * Math.tan(cam.fov * Math.PI / 360) * Math.max(1, c.distanceTo(q))); q.project(cam); const X = (q.x * .5 + .5) * W, Y = (.5 - q.y * .5) * H, a = aide.arc._vu ? k * .75 + 46 : k * .6, ga = X - k * .6, dr = X + a, ht = Math.min(Y - k * 1.2, aide.arc._vu ? Y - 44 : H), bs = Math.max(Y + k, Y + 40) + (aide.geste._vu ? 70 : 0), sur = () => sx + this.l > ga - 6 && sx - this.l < dr + 6 && sy - 22 > ht - 6 && sy - 22 - this.h < bs + 6;
+    if (sur() && ht + 16 > 40 + this.h) sy = ht + 16;
     for (const m of [aide.but, aide.voie]) if (m.e._vu && Math.abs(m.x - sx) < m.w + this.l + 8 && Math.abs(m.y - sy) < this.h + 8) sy = m.y + this.h + 8;      // jamais sur un repère : juste dessous
-    if (sur()) { const l = (z ? Math.max(12, z.g) : 18) + this.l, u = ga - 6 - this.l, v = dr + 6 + this.l; sx = (x0 < X || v > W - l) && u > l ? u : Math.min(v, W - l); if (z) sy = Math.min(sy, sx < X ? H - Math.max(12, z.b) - 92 : z.mh + 10); }
+    if (sur()) { const l = 18 + this.l, u = ga - 6 - this.l, v = dr + 6 + this.l; sx = (x0 < X || v > W - l) && u > l ? u : Math.min(v, W - l); }
     if (this.x !== this.x || Math.abs(sx - this.x) > W * .3) { this.x = sx; this.y = sy; } else { const k = 1 - Math.exp(-dt * 18); this.x += (sx - this.x) * k; this.y += (sy - this.y) * k; }
     const dec = Math.abs(sx - x0) > 3 || Math.abs(sy - y0) > 3; if (dec !== this._dec) { this._dec = dec; this.e.classList.toggle('decale', dec); } this.e.style.transform = `translate3d(${this.x.toFixed(1)}px,${this.y.toFixed(1)}px,0)`;
+  }
+  // Au doigt, deux lignes : la plaque prend la largeur de la plus longue, pas celle où le texte a été coupé
+  _serrer() { const d = this.e.firstChild, r = document.createRange(); d.style.width = ''; r.selectNodeContents(d); let w = 0; for (const q of r.getClientRects()) w = Math.max(w, q.width); if (w > 0) d.style.width = Math.ceil(w) + 23 + 'px'; }
+  // Au doigt, elle reste près de sa tête, au-dessus ou à côté, là où elle ne cache ni la Vierge, ni le skieur et ses jauges, ni un repère, ni un bouton. x0, y0 : la tête
+  _caser(dt, g, cam, aide, question, x0, y0) {
+    const c = this.place, W = innerWidth, H = innerHeight, l = this.l, h = this.h, V = this.ctx.world.vierge, G = aide.genes.slice(), a0 = Math.max(12, c.g) + l, a1 = W - Math.max(12, c.d) - l, b0 = c.mp + 12 + h, b1 = H - Math.max(12, c.b), P = [];
+    if (cam.position.distanceTo(V) < 90) { const s = boite(this.coins ??= [-1, 1].flatMap((i) => [-1, 1].flatMap((j) => [[i * V.a, 0, j * V.a], [i * V.a * .5, V.h, j * V.a * .5]])), V, cam); if (s) G.push([s, 8]); } if (aide.bArc) G.push([aide.bArc, 6]);
+    if (question.vu) for (const e of question.e.children) { const r = e.getBoundingClientRect(); G.push([[r.left, r.top, r.right, r.bottom], 10]); } const S = corps(g.papi, cam), R = S ? (S[2] - S[0]) / 2 + 8 : 20;
+    const poser = (x, y, prix, cote) => { x = clamp(x, a0, a1); y = clamp(y, b0, b1); P.push([x, y, [x - l, y - h, x + l, y], prix + .5 * Math.hypot(Math.max(0, Math.abs(x - x0) - l), y - y0 + 22), cote]); };      // y : bas de la plaque
+    for (const m of [0, 34, 68]) for (const d of [0, .55, -.55, .9, -.9]) poser(x0 + d * l, y0 - 22 - m, Math.abs(d) * 20, 0); for (const m of [0, 40, -34, -68, -102]) for (const d of [1, -1]) for (const e of [0, 45]) poser(x0 + d * (R + l + e), y0 + h / 2 + 8 - m, 25, d);
+    for (const m of [c.mh, c.mb]) poser(x0, Math.min(y0 - 22, m - 8), 20, 0); poser(c.md - 8 - l, y0, 30, 2); poser(c.mg + 8 + l, y0, 30, 3);      // il passe derrière un bloc de boutons : au-dessus du bloc, ou à son bord
+    const [x, y] = this.siege.asseoir(P, G, dt), dec = Math.abs(x - x0) > l - 6 || Math.abs(y + 22 - y0) > 3;
+    if (dec !== this._dec) { this._dec = dec; this.e.classList.toggle('decale', dec); } this.e.firstChild.style.setProperty('--dx', (x - x0).toFixed(1) + 'px'); this.e.style.transform = `translate3d(${x0.toFixed(1)}px,${(y + 22).toFixed(1)}px,0)`;       // la tige reste sur sa tête tant que la plaque est juste au-dessus
   }
 }
 
@@ -129,7 +143,7 @@ export class Ui {
   update(dt, g, camera, time) {
     if (TACTILE) this.portrait.suivre(true); if (this._go && (TACTILE ? g.time > 0 : performance.now() - (this._t ??= performance.now()) > 6000)) this.play();   // au doigt, le titre reste tant que le skieur attend
     const f = this._go ? this.fond.update(time, this.titre) : this.fond, e = (f.encre ? 1 : 0) + (f.charge ? 2 : 0); if (e !== this._e) { this._e = e; const l = this.root.classList; l.toggle('encre', f.encre); l.toggle('charge', f.charge); l.add('pret'); }
-    this.aide.update(dt, g, camera); this.dit.update(dt, g, camera, this.aide); this.genepi.update(g);
+    this.aide.update(dt, g, camera); this.dit.update(dt, g, camera, this.aide, this.genepi); this.genepi.update(g);
     const a = Math.round(g.alt()), m = Math.floor(g.clock / 60);
     if (a !== this._a) { this._a = a; this.alt.data = fmtAlt(a) + NB + 'm'; } if (m !== this._m) { this._m = m; this.hour.data = fmtClock(m * 60); }
     if (g.phase === 'end') { if (!this.shown) { this.shown = true; this._to = setTimeout(() => this.showEnd(g), 700); } } else if (this.shown) this.reset();

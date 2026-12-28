@@ -162,6 +162,7 @@ void main(){
   else if(k==2){ // calcaire : lits fins, patine ocre, coulures sombres, lichen ; vUv.x = part du ciel vue depuis ce creux
     vec4 D=tri(q*vec3(1.1,.11,1.1),w), E=texture2D(uNoise,vec2((q.x+q.z)*.09+sd,q.y*1.15)), G=tri(q*5.3+.7,w); float st=1.-w.y, li=.6*E.r+.4*E.g, e=.5*B.r+.5*G.g;
     alb*=.42+1.16*(.26*A.r+.34*e+.40*mix(.5,li,st)); alb=mix(alb,alb*vec3(1.28,1.05,.74),smoothstep(.44,.74,A.g*.6+E.r*.4)*.8); alb=mix(alb,alb*vec3(.36,.38,.42),smoothstep(.54,.74,D.r)*st*.6); alb=mix(alb,vec3(.27,.27,.24),smoothstep(.60,.80,B.r)*.30);
+    alb=mix(alb,(.35*alb+.65*dot(alb,vec3(.3,.5,.2)))*vec3(1.66,1.70,1.76),smoothstep(150.,200.,vP.y)); // au-dessus des nuages, le même calcaire gris clair que la falaise
     n=bump(n,A.r*.030+B.r*.030+G.g*.012+li*.030*st,1.); ao=vUv.x*(.62+.42*smoothstep(.2,.6,e)); alb*=mix(1.,.70,smoothstep(.55,.2,vG)*.6); }
   else if(k==4){ vec4 g=texture2D(uNoise,vec2(vUv.x*4.+.05*A.r,vUv.y*.55+sd)); float v=.55*smoothstep(.30,.62,g.r)+.25*g.g+.3*B.g; alb*=(.36+1.05*v)*(.85+.3*A.g); n=bump(n,v*.030,1.); ao=.5+.55*v; } // écorce : crevasses dans le fil
   else if(k==5){ float r=length(vUv)+.05*(A.r-.5); alb*=.78+.3*sin(r*62.+B.r*2.)*(1.-.4*r)+.25*(B.r-.5); alb*=1.-.45*smoothstep(.86,.98,r); }
@@ -262,7 +263,7 @@ function pictoTexture(aniso) {
   L([[450, 316], [450, 362]], 24); head(450, 306, -Math.PI / 2, 40); head(450, 372, Math.PI / 2, 40); ski(420, 462, 590, 1); g.fillRect(350, 424, 150, 28); g.restore();
   // Filets entre les cases
   g.globalAlpha = .5; L([[508, 40], [508, 480]], 6); L([[1016, 40], [1016, 480]], 6); L([[40, 512], [1496, 512]], 6); L([[762, 544], [762, 984]], 6);
-  const t = new THREE.CanvasTexture(cv); t.anisotropy = aniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
+  const t = new THREE.CanvasTexture(cv); if (LEGER) t.format = THREE.RedFormat; t.anisotropy = aniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
 }
 const SIGN_FS = COMMON_FS + END_FS + /* glsl */`
 uniform sampler2D uMap;

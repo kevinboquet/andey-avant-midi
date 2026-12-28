@@ -3,7 +3,7 @@
 import { LEGER } from '../core/ecran.js';
 import { NEAR, SNOW } from '../core/constants.js';
 
-export const TILE_L = 768;                                   // côté d'une tuile de matière sur téléphone (1024 ailleurs)
+export const TILE_L = 704, TRACE_L = 1536;                     // sur téléphone : côté d'une tuile de matière (1024 ailleurs), largeur de la carte des traces lointaines (2048)
 const f = (v) => { const s = String(+v); return /[.e]/.test(s) ? s : s + '.'; };
 // L : [texte cherché, texte mis à la place, vrai s'il doit s'y trouver]. Un shader n'a pas tous les morceaux : seul un texte absent partout est une erreur
 const vus = new Map(), retoucher = (s, L) => { for (const [a, b] of L) { const y = s.includes(a); vus.set(a, vus.get(a) || y); if (y) s = s.split(a).join(b); } return s; };
@@ -35,7 +35,11 @@ const SOL = [
   ['i=floor(l), k=l-i, Z=1.28*exp2(i); vec4 a=tuile(vec3(p/Z,5.),k), b=tuile(vec3(p.yx/(Z*2.)+.31,5.),0.); return vec3(mix(a.xy,b.yx,k)*.0072,mix(a.z,b.z,k)*2.); }', 'i=floor(l+hsh(gl_FragCoord.xy)), Z=1.28*exp2(i); vec4 a=tuile(vec3(p/Z+i*.31,5.),max(l-i,0.)); return vec3(a.xy*.0072,a.z*2.); }'],
   ['vec3 gr=FP<.045?grain(p)', 'vec3 gr=FP<.022?grain(p)'], ['smoothstep(.045,.008,FP)*(.35+', 'smoothstep(.022,.006,FP)*(.35+'],
   // fenêtres de traces de 1024 texels
-  ['const float e=1./2048.;', 'const float e=1./1024.;'], ['uWin1.z/2048.', 'uWin1.z/1024.'],
+  ['const float e=1./2048.;', 'const float e=1./1024.;'], ['uWin1.z/2048.', 'uWin1.z/1024.'], ['NEAR_S.x/2048.', `NEAR_S.x/${f(TRACE_L)}`],
+  // masque du soleil et du ciel sur deux canaux au lieu de quatre
+  ['gl_FragColor=vec4(0.,0.,0.,s/12.);', 'gl_FragColor=vec4(0.,s/12.,0.,1.);'], ['ao=sh.a,', 'ao=sh.g,'], ['ao=mix(1.,sh.a,.8)', 'ao=mix(1.,sh.g,.8)'],
+  // nappe des montagnes : un même secteur d'index pour tous, la colonne de départ vient de la matrice
+  ['int w=textureSize(tPol,0).x; vP=texelFetch(tPol,ivec2(gl_VertexID%w,gl_VertexID/w),0).xyz;', 'int w=textureSize(tPol,0).x, n=w/24+1; vP=texelFetch(tPol,ivec2((gl_VertexID%n+int(modelMatrix[3].x+.5))%w,gl_VertexID/n),0).xyz;'],
 ];
 export const allegerSol = (s) => (LEGER ? retoucher(s, SOL) : s);
 

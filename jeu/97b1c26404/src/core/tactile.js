@@ -4,7 +4,7 @@
 // Quand rien ne se commande (sommet, compte rendu, film, téléphone debout), tout s'efface et les doigts posés sont relâchés :
 //   - sommet, fin : aide.js appelle montrer(false) ; film : la classe `film` du mode film ; téléphone debout : réglé ici ;
 //   - pour toute autre pause : `ui.classList.add('repos')` puis `ctx.input.release()`, et `remove('repos')` au retour.
-// #ui et <html> portent la classe `tactile`. `cadre` donne la place libre en px (encoche comprise) : g, d, h, b bords sûrs ; mg, md bords intérieurs des deux blocs ; mh haut du bloc de droite ; mp bas des petits boutons.
+// #ui et <html> portent la classe `tactile`. `cadre` donne la place libre en px (encoche comprise) : g, d, h, b bords sûrs ; mg, md bords intérieurs des deux blocs ; mh, mb hauts des blocs de droite et de gauche ; mp bas des petits boutons.
 // Un doigt n'est suivi que tant que le navigateur l'annonce dans `touches` : la liste est relue à chaque évènement, une fin perdue (appel entrant, geste du système) se répare d'elle-même.
 import { portrait } from './ecran.js';
 
@@ -47,7 +47,7 @@ const ACTIONS = ['left', 'right', 'up', 'down', 'space'];
 
 export class Tactile {
   constructor(ctx, parent) {
-    this.ctx = ctx; this.doigts = new Map(); this.b = {}; this.vu = true; this.cadre = { g: 0, d: 0, h: 0, b: 0, mg: 0, md: 0, mh: 0, mp: 0 };
+    this.ctx = ctx; this.doigts = new Map(); this.b = {}; this.vu = true; this.cadre = { g: 0, d: 0, h: 0, b: 0, mg: 0, md: 0, mh: 0, mb: 0, mp: 0 };
     document.documentElement.classList.add('tactile'); ctx.uiRoot.classList.add('tactile'); el('style', '', ctx.uiRoot, CSS); const r = this.r = el('div', 'commandes', parent); this.sonde = el('i', '', r);
     const g = this.gauche = el('div', 'cote g', r), d = this.droit = el('div', 'cote d', r), c1 = el('div', '', d), c2 = el('div', 'pas', d), p = this.petits = el('div', 'petits', r);
     this.bouton('left', g, 'gauche', 'Gauche'); this.bouton('right', g, 'droite', 'Droite'); this.bouton('e', c1, 'ote', 'Déchausser'); this.bouton('space', c1, 'conversion', 'Conversion', 'esp'); this.bouton('up', c2, 'haut', 'Accélérer'); this.bouton('down', c2, 'souffle', 'Souffler');
@@ -66,7 +66,7 @@ export class Tactile {
   classe(id, c, v) { const b = this.b[id]; if (!!b.c[c] !== v) { b.c[c] = v; b.e.classList.toggle(c, v); } }
   mesurer() {
     const W = innerWidth, H = innerHeight, s = this.sonde.getBoundingClientRect(), g = this.gauche.getBoundingClientRect(), d = this.droit.getBoundingClientRect(), p = this.petits.getBoundingClientRect(), c = this.cadre;
-    c.g = s.left; c.d = W - s.right; c.h = s.top; c.b = H - s.bottom; c.mg = g.right; c.md = d.left; c.mh = d.top; c.mp = p.bottom;
+    c.g = s.left; c.d = W - s.right; c.h = s.top; c.b = H - s.bottom; c.mg = g.right; c.md = d.left; c.mh = d.top; c.mb = g.top; c.mp = p.bottom;
   }
 
   // --- Ce que montrent les boutons, à chaque image ------------------------------------------------------------------

@@ -43,7 +43,6 @@ void treeData(out vec4 A, out vec4 B){ int id=int(aId.x+.5); ivec2 c=ivec2((id&2
 vec3 treeTint(vec4 B){ float s=B.z; return B.y<BROAD_?mix(vec3(.88,1.,1.02),vec3(1.12,1.02,.86),fract(s*7.31))*mix(.80,1.20,fract(s*3.77)):mix(vec3(.95,.96,1.03),vec3(1.06,1.,.95),fract(s*7.31))*mix(.86,1.18,fract(s*3.77)); }
 vec2 treeLean(float s){ float k=fract(s*13.7); return vec2(sin(s*91.),cos(s*57.))*(.03+.13*k*k*k*k*k*k); }
 // Neige, givre, pied à l'ombre des voisins : par arbre
-float voile(vec3 T){ return 1.-.75*T.g*(1.-T.g); } // dans la brume, l'arbre cache la lumière qui vient de derrière : sa silhouette reste plus sombre que le fond, puis se perd
 float treeSnow(vec4 A, vec4 B){ return clamp(snowLeft(A.y)*1.04+.06+(B.z-.5)*.16,0.,1.); }
 float treeRime(vec4 A, vec4 B){ return clamp(rime(A.y+.4*A.w)*mix(.72,1.12,fract(B.z*5.3)),0.,1.); }
 float treeDeep(vec4 B, float h){ float d=fract(B.y); return 1.-.8*d*smoothstep(.95,.05,h); }
@@ -73,21 +72,38 @@ function finish(cv, avg, post) {
   for (let k = 0; k < d.length; k += 4) { const a = d[k + 3], f = a > 24 ? 1 : 0; for (let c = 0; c < 3; c++) o[k + c] = f ? d[k + c] : avg[c]; o[k + 3] = a; }
   post(o, W, H); const t = new THREE.DataTexture(o, W, H, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
-// Bandes communes : neige en bourrelet (hauteur dans l'alpha) et écorce opaque
+// Bandes communes : neige posée (alpha : épaisseur, tranchée par la fonte ; r : relief ; gb : pente) et écorce opaque
 const enc = (x) => 255 * (x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055);
 function blobs(W, H, cells) { // bosses rondes serrées, plusieurs tailles
   const o = new Float32Array(W * H); let s = 0; for (const [n, k] of cells) { const m = Math.ceil(n * H / W) + 2, r = mulberry(n * 7), J = Float32Array.from({ length: (n + 3) * (m + 3) * 3 }, () => r()), S = W / n; s += k;
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const x = i / S + 1, y = j / S + 1, X = x | 0, Y = y | 0; let b = 0; for (let c = Y - 1; c <= Y + 1; c++) for (let a = X - 1; a <= X + 1; a++) { const q = (c * (n + 3) + a) * 3, dx = a + J[q] - x, dy = c + J[q + 1] - y, h = 1 - (dx * dx + dy * dy) / (.7 + .5 * J[q + 2]); if (h > b) b = h; } o[j * W + i] += k * Math.sqrt(b); } }
   return o.map((v) => v / s);
 }
-let BL = null;
+// Neige posée sur une branche, vue de dessus : une crête de coussins sur l'axe, des doigts de petits paquets sur les rameaux obliques, le jour entre eux. Au bord, 0 ; dehors, négatif.
+// x court du tronc au bout (6 demi-largeurs), y en travers (-1 à 1)
+const LB = 6;
+function flou(a, W, H, n) { // moyenne glissante en long puis en large, deux fois
+  for (const [s, m, t, l] of [[1, W, W, H], [W, H, 1, W], [1, W, W, H], [W, H, 1, W]]) { const b = new Float32Array(a.length); for (let c = 0; c < l; c++) { const o = c * t, g = (i) => a[o + s * (i < 0 ? 0 : i >= m ? m - 1 : i)]; let v = 0; for (let i = -n; i < n; i++) v += g(i); for (let i = 0; i < m; i++) { v += g(i + n); b[o + s * i] = v / (2 * n + 1); v -= g(i - n); } } a = b; }
+  return a;
+}
+function paquets(W, H) {
+  const o = new Float32Array(W * H).fill(-1), r = mulberry(61), KX = W / LB, KY = H / 2, un = (x, y, a, b, h) => {
+    for (let j = Math.max(0, (y - 1.3 * b + 1) * KY | 0); j < Math.min(H, (y + 1.3 * b + 1) * KY); j++) for (let i = Math.max(0, (x - 1.3 * a) * KX | 0); i < Math.min(W, (x + 1.3 * a) * KX); i++) { const u = (i / KX - x) / a, v = (j / KY - 1 - y) / b, q = 1 - u * u - v * v, s = q > 0 ? h * Math.sqrt(q) : q * .6; if (s > o[j * W + i]) o[j * W + i] = s; } };
+  for (let x = -.1; x < LB + .1; x += .30 + .28 * r()) un(x, (r() - .5) * .36, .32 + .26 * r(), .24 + .24 * r(), .86 + .14 * r());
+  for (const d of [-1, 1]) for (let x = -.4; x < LB; x += .26 + .36 * r()) { if (r() < .12) continue; const l = .42 + .54 * r() ** .8, k = .5 + .7 * r(), n = 3 + 3 * r() | 0; for (let i = 0; i <= n; i++) { const t = i / n, y = lerp(.14, l, t), R = lerp(.23, .12, t) * (.75 + .55 * r()); un(x + y * k + (r() - .5) * .08, d * y, R * 1.12, R, lerp(.88, .58, t)); } }
+  // contours froissés : la tuile est relue à une place qui flotte, et son bord s'effrite
+  const p = new Float32Array(W * H), f = (i, j) => o[clamp(j, 0, H - 1) * W + clamp(i, 0, W - 1)];
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = i / W, v = j / H, x = i + 44 * (fbm(u * 15, v * 7, 2, 91) - .5), y = j + 60 * (fbm(u * 13 + 5, v * 6, 2, 92) - .5), X = Math.floor(x), Y = Math.floor(y); p[j * W + i] = lerp(lerp(f(X, Y), f(X + 1, Y), x - X), lerp(f(X, Y + 1), f(X + 1, Y + 1), x - X), y - Y) + .34 * (fbm(u * 46, v * 22, 2, 93) - .5); }
+  return p;
+}
+let BL = null, PQ = null, PF = null;                        // PF : coussins adoucis, pour la pente
 function common(o, W, H, bark) {
-  const y0 = H * .75 | 0, BW = W >> 1, BH = H - y0, bl = BL || (BL = blobs(BW, BH, [[23, .30], [58, .40], [128, .30]]).map((h, k) => .52 * h + .60 * fbm((k % BW) / BW * 9 + 40, (k / BW | 0) / BH * 4.5, 5, 77) - .06));
+  const y0 = H * .75 | 0, BW = W >> 1, BH = H - y0, bl = BL || (BL = blobs(BW, BH, [[23, .30], [58, .40], [128, .30]]).map((h, k) => .52 * h + .60 * fbm((k % BW) / BW * 9 + 40, (k / BW | 0) / BH * 4.5, 5, 77) - .06)), pq = PQ || (PQ = paquets(BW, BH), PF = flou(PQ.map((v) => Math.max(0, v)), BW, BH, 5), PQ), nh = (k) => 1.9 * PF[k] + bl[k];
   for (let j = y0; j < H; j++) for (let i = 0; i < W * .75; i++) {
     const k = (j * W + i) * 4;
     if (i < W * .5) {
-      const u = i / BW, l = j - y0, v = l / BH, q = Math.abs(2 * v - 1), at = l * BW + i, h = bl[at], hx = bl[l * BW + Math.min(BW - 1, i + 1)] - h, hy = bl[Math.min(BH - 1, l + 1) * BW + i] - h, n = fbm(u * 7, v * 2.8, 3, 5);
-      o[k + 3] = 255 * clamp((.46 + .52 * n + .30 * h) * (1 - .80 * q ** 1.7) * smooth(0, .04, u) * smooth(1, .96, u)); o[k] = enc(h); o[k + 1] = enc(clamp(.5 + hx * 3.8)); o[k + 2] = enc(clamp(.5 + hy * 3.8));
+      const u = i / BW, l = j - y0, v = l / BH, at = l * BW + i, p = pq[at], h = nh(at), hx = (nh(l * BW + Math.min(BW - 1, i + 1)) - h) * .85, hy = (nh(Math.min(BH - 1, l + 1) * BW + i) - h) * 1.28, n = fbm(u * 7, v * 2.8, 3, 5), q = (2 * v - 1) ** 2, b = (x) => { const d = x - .13 * q - .11 * (fbm(v * 5, x > .5 ? 4 : 9, 3, 94) - .3); return smooth(0, .05, d); };      // b : bouts arrondis et inégaux
+      o[k + 3] = 255 * clamp((.20 + p * (p > 0 ? .50 + .60 * n : 1)) * smooth(0, .04, u) * smooth(1, .96, u) * b(u) * b(1 - u)); o[k] = enc(clamp(.42 * Math.max(0, p) + .58 * bl[at])); o[k + 1] = enc(clamp(.5 + hx * 3.8)); o[k + 2] = enc(clamp(.5 + hy * 3.8));
     } else {
       const u = (i - W * .5) / (W * .25), v = (j - y0) / (H * .25), n = bark.scale ? fbm(u * 13, v * 9, 4, 9) : fbm(u * 5, v * 22, 4, 9), c = lerp(.5, 1.45, n) * (n < .36 ? .6 : 1);
       for (let q = 0; q < 3; q++) o[k + q] = bark.col[q] * c; o[k + 3] = 255;
@@ -96,6 +112,12 @@ function common(o, W, H, bark) {
 }
 // Aiguilles : vert-gris éteint, du coeur sombre aux pousses plus claires
 const GREEN = [[57, 64, 48], [83, 92, 67], [115, 119, 91]], PALM = [[.148, .143], [.394, .098]];
+// Petites grappes restées sur les rameaux, rangées dans la nuance des aiguilles : bleu / vert va de .34 (rien, et l'ombre du paquet que porte l'axe) à .72 (poudre)
+function poudre(o, W, H) {
+  const w = W >> 2, h = H * 3 >> 4, g = new Float32Array((w + 1) * (h + 2)), K = Float32Array.from({ length: 256 }, (_, i) => (.34 + .38 * i / 255) ** (1 / 2.4)); for (let j = 0; j <= h; j++) for (let i = 0; i <= w; i++) g[j * (w + 1) + i] = smooth(.40, .60, fbm(i / w * 24, j / w * 30, 2, 71));
+  for (let j = 0; j < H * .75; j++) { const v = j / H, S = 255 * (v < .5 ? 1 - .7 * smooth(.95, .35, v < .292 ? Math.abs(v - .148) / .143 : Math.abs(v - .394) / .098) : 1), J = j >> 2, y = j / 4 - J;
+    for (let i = 0; i < W; i++) { const I = i >> 2, k = J * (w + 1) + I, t = i / 4 - I, c = (j * W + i) * 4; o[c + 2] = Math.max(14, (o[c + 1] + 14) * K[S * (.3 + .7 * lerp(lerp(g[k], g[k + 1], t), lerp(g[k + w + 1], g[k + w + 2], t), y)) | 0]) - 14; } }
+}
 function coniferTexture() {
   const cv = document.createElement('canvas'); cv.width = cv.height = 1024; const g = cv.getContext('2d', { willReadFrequently: true }), r = mulberry(11); g.lineCap = 'round';
   // Deux palmes vues de dessus : axe, rameaux obliques inégaux, ramilles ; le jour passe entre les rameaux
@@ -115,7 +137,7 @@ function coniferTexture() {
   // Brindille sèche
   g.strokeStyle = 'rgb(92,82,72)'; const dead = (x, y, a, l, w) => { if (l < 9) return; const X = x + Math.cos(a) * l, Y = y + Math.sin(a) * l; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(X, Y); g.stroke(); for (let i = 1; i < 6; i++) { const f = i / 6; dead(x + (X - x) * f, y + (Y - y) * f, a + (i % 2 ? .75 : -.75) * (.8 + .5 * r()), l * .36 * (1.2 - f), w * .55); } };
   dead(772, 896, 0, 244, 5);
-  return finish(cv, [38, 53, 37], (o, W, H) => common(o, W, H, { col: [86, 72, 62], scale: true }));
+  return finish(cv, [38, 53, 37], (o, W, H) => { poudre(o, W, H); common(o, W, H, { col: [86, 72, 62], scale: true }); });
 }
 function broadTexture() { // ramure nue : gris de hêtre, brindilles mauves plus fines qu'un pixel. L'axe est continu du pied au bout, chaque rameau repart de lui
   const cv = document.createElement('canvas'); cv.width = cv.height = 1024; const g = cv.getContext('2d', { willReadFrequently: true }), r = mulberry(29); g.lineCap = 'round'; g.lineJoin = 'round';
@@ -158,7 +180,8 @@ export class Geo { // accumulateur de sommets : aX = (occlusion, genre 0 bois / 
     for (let i = 0; i < P.length; i++) P[i] = this.P[i] * scale; for (let i = 0; i < P.length; i += 3) R = Math.max(R, Math.hypot(P[i], P[i + 2])); g.R = R;
     g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(this.N, (v) => v * 127), 3, true));
     g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(this.U), 2)); g.setAttribute('aX', new THREE.BufferAttribute(Uint8Array.from(this.X, (v) => clamp(v) * 255), 4, true));
-    const I = [], J = []; if (bas) for (let i = 0; i < this.I.length; i += 3) { const a = this.I[i], b = this.I[i + 1], c = this.I[i + 2]; (Math.min(P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]) > bas ? I : J).push(a, b, c); } g.haut = I.length; const ix = bas ? I.concat(J) : this.I;
+    // Les paquets de neige et le bois d'abord : ils cachent des aiguilles, que la carte ne dessine alors plus (0,2 ms près d'un grand sapin). Dans chaque lot, une branche après l'autre, de la cime au pied
+    const I = [], J = []; for (const vert of [0, 1]) for (let i = this.I.length - 3; i >= 0; i -= 3) { const a = this.I[i], b = this.I[i + 1], c = this.I[i + 2]; if ((this.X[a * 4 + 1] === .5) === !vert) continue; (!bas || Math.min(P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]) > bas ? I : J).push(a, b, c); } g.haut = bas ? I.length : 0; const ix = I.concat(J);
     g.ombre = this.S; g.setIndex(this.P.length / 3 > 65535 ? new THREE.BufferAttribute(Uint32Array.from(ix), 1) : new THREE.BufferAttribute(Uint16Array.from(ix), 1)); return g;
   }
 }
@@ -183,21 +206,21 @@ export function frond(g, bx, by, bz, az, len, wid, e0, droop, up, lod, ao0, r, s
     for (let i = 0; i <= nu; i++) { const f = i / nu, e = el - dr * f, se = Math.sin(e), ce = Math.cos(e); if (i) { px += Math.cos(e + dr / nu * .5) * l / nu; py += Math.sin(e + dr / nu * .5) * l / nu; }
       for (let j = 0; j <= nv; j++) { const v = j / nv * 2 - 1, lat = v * w * .5, dy = lat * roll - Math.abs(v) * w * .13 * hangK, k = v * .55 - roll; g.v(bx + ca * ox + c1 * px - s1 * lat, by + oy + py + dy, bz + sa * ox + s1 * px + c1 * lat, -se * c1 - s1 * k + c1 * .3, ce, -se * s1 + c1 * k + s1 * .3, .008 + f * .984, pc + fl * v * ph2, aoT(t + .35 * f) - Math.abs(v) * .06, .5, .15 + .85 * (t + (1 - t) * f) * len, ph); } }
     g.grid(b, nu, nv, nv);
-    if (off && snowK > .5 && r() < .7 && !(lod && (!hv || len < .8))) { const m = 6, px2 = [0], py2 = [0]; for (let i = 0; i < m; i++) { const e = el - dr * (i + .5) / m; px2.push(px2[i] + Math.cos(e) * l / m); py2.push(py2[i] + Math.sin(e) * l / m); } const ax = (q) => { const u = clamp(q, 0, .9999) * m, i = u | 0; return [lerp(px2[i], px2[i + 1], u - i), lerp(py2[i], py2[i + 1], u - i)]; }, W = w * (hv ? .42 + .20 * r() : .24 + .14 * r()); cushion(g, bx + ca * ox, by + oy, bz + sa * ox, a, ax, .10, hv ? 1.04 : .92, W, W * (hv ? .46 : .34), W * .25, lod ? 3 : 4, 3, sg + t * 5.3, (q) => aoT(t + .35 * q), len, ph, 0); } };
+    if (off && snowK > .5 && r() < .7 && !(lod && (!hv || len < .8))) { const m = 6, px2 = [0], py2 = [0]; for (let i = 0; i < m; i++) { const e = el - dr * (i + .5) / m; px2.push(px2[i] + Math.cos(e) * l / m); py2.push(py2[i] + Math.sin(e) * l / m); } const ax = (q) => { const u = clamp(q, 0, .9999) * m, i = u | 0; return [lerp(px2[i], px2[i + 1], u - i), lerp(py2[i], py2[i + 1], u - i)]; }, W = w * (hv ? .50 + .24 * r() : .30 + .17 * r()); cushion(g, bx + ca * ox, by + oy, bz + sa * ox, a, ax, .10, hv ? 1.04 : .92, W, W * (hv ? .38 : .28), W * .21, lod ? 3 : 4, 3, sg + t * 5.3, (q) => aoT(t + .35 * q), len, ph, 0); } };
   const n = lod ? 3 : 8; for (let k = 0; k < n; k++) { const t = lod ? [.1, .3, .42][k] : .1 + .6 * (k / (n - 1)) ** .9, sd = k % 2 ? 1 : -1, last = k === n - 1, l = last ? len * (1 - t) * 1.04 : len * (.58 - .4 * t) * (.7 + .5 * r()) * (lod ? 1.15 : 1), [, , el] = at(t); spray(t, last ? 0 : sd * (.95 - .45 * t) * (.75 + .5 * r()), l, last ? Math.min(wid, l * .8) : l * (.62 + .2 * r()), el - .12 - .3 * r() - (hv ? .16 : 0), .25 + .5 * r() + (hv ? .4 : 0), (r() - .5) * .7, lod ? 1 : len > .9 ? 2 : 1, 2); }
   // Ramilles pendantes sous l'axe
   for (const off of lod ? [0] : [-.12, .16]) { const b = g.P.length / 3, h = wid * (.16 + .26 * r()) * hangK; for (let s = 0; s <= ns; s++) for (let c = 0; c < 2; c++) { const t = s / ns, l = off * wid * (1 + c * .9); g.v(bx + ca * X[s] - sa * l, by + Y[s] - (c ? h * (1 - .75 * t * t) : 0), bz + sa * X[s] + ca * l, ca * .8 - sa * off * 2, .35, sa * .8 + ca * off * 2, .008 + t * .984, .506 + c * .238, aoT(t) * (c ? .95 : .7), .5, .15 + .85 * t * len, ph); } g.grid(b, ns, 1, 0); }
   if (snowK <= 0) return;
   const NF = ns * sub, axe = (t) => { const k = clamp(t, 0, .9999) * NF, i = k | 0; return [lerp(FX[i], FX[i + 1], k - i), lerp(FY[i], FY[i + 1], k - i)]; };
-  const W = wid * (hv ? .40 + .08 * snowK : .26 + .20 * snowK); cushion(g, bx, by, bz, az, axe, .05, hv ? 1.05 : .97, W, W * (hv ? .46 : .36), W * .3 * hangK, lod ? hv ? len < .8 ? 4 : 6 : 4 : hv ? len < .8 ? 7 : 11 : 7, lod ? hv ? 4 : 3 : hv ? len < .8 ? 5 : 6 : 5, sg, aoT, len, ph);
+  const W = wid * (hv ? .48 + .10 * snowK : .31 + .24 * snowK); cushion(g, bx, by, bz, az, axe, .05, hv ? 1.05 : .97, W, W * (hv ? .38 : .30), W * .25 * hangK, lod ? hv ? len < .8 ? 4 : 6 : 4 : hv ? len < .8 ? 7 : 11 : 7, lod ? hv ? 4 : 3 : hv ? len < .8 ? 5 : 6 : 5, sg, aoT, len, ph);
 }
 // Manchon de neige moulé sur un rameau : section ronde qui enveloppe la branche et se referme dessous, renflée et pincée dans la longueur, plus lourde vers le bout.
 // ax(t) -> [x, y] : l'axe, dans le plan vertical de la branche ; w, th, hg : largeur, épaisseur, retombée ; sd : tirage
 function cushion(g, ox, oy, oz, az, ax, t0, t1, w, th, hg, nl, nc, sd, aoT, len, ph, sj = nc) {
-  const ca = Math.cos(az), sa = Math.sin(az), b = g.P.length / 3, k = 1.6 + 2.2 * ((sd * 7.31) % 1), fl = (sd * 3.7) % 1 < .5 ? -1 : 1, F = 2.05;
+  const ca = Math.cos(az), sa = Math.sin(az), b = g.P.length / 3, k = 1.6 + 2.2 * ((sd * 7.31) % 1), fl = (sd * 3.7) % 1 < .5 ? -1 : 1, F = 2.05, bi = nc % 2 ? fl * nc / (nc * nc - 1) * (nc > 3 ? 1 : .45) : 0;      // bi : nombre impair de facettes, on en amène une arête vers le sommet ; sinon le dessus est un plateau et le paquet un trapèze (à trois facettes, à mi-chemin seulement : au sommet, il ferait une tente)
   const S = (u, v) => { const f = Math.abs(2 * u - 1), e = Math.max(0, 1 - f ** 2.3) ** .62 * (.74 + .42 * u), q = Math.sin(v * F), c = Math.cos(v * F), n1 = fbm(u * 5.2 + sd, v * 1.1 + sd * 3, 2, 7), n2 = fbm(u * 4.8 + sd * 2, v > 0 ? 3.1 : 9.7, 2, 9), lob = .82 + .26 * Math.sin(6.283 * (u * k + sd)) * (1 - .5 * f), dv = (fbm(u * 3.1 + sd * 5, 1.7, 2, 15) - .5) * w * (nl > 6 ? .5 : .9), [x, y] = ax(lerp(t0, t1, u)),
     lat = q * w * .5 * e * lob * (.50 + 1.0 * n2) + dv * e, h = (c + .30) * th * e * lob * (.45 + 1.1 * n1) - hg * q * q * e * (.3 + 1.4 * n2); return [ox + ca * x - sa * lat, oy + y + h, oz + sa * x + ca * lat]; };
-  for (let i = 0; i <= nl; i++) for (let j = 0; j <= nc; j++) { const u = lerp(i / nl, .5 - .5 * Math.cos(i / nl * Math.PI), .6), v = j / nc * 2 - 1, p = S(u, v), A = S(Math.min(1, u + .05), v), B = S(Math.max(0, u - .05), v), C = S(u, Math.min(1, v + .16)), D = S(u, Math.max(-1, v - .16)), ux = A[0] - B[0], uy = A[1] - B[1], uz = A[2] - B[2], wx = C[0] - D[0], wy = C[1] - D[1], wz = C[2] - D[2]; let nx = wy * uz - wz * uy, ny = wz * ux - wx * uz, nz = wx * uy - wy * ux; const m = 1 / (Math.hypot(nx, ny, nz) || 1), t = lerp(t0, t1, u);
+  for (let i = 0; i <= nl; i++) for (let j = 0; j <= nc; j++) { const u = lerp(i / nl, .5 - .5 * Math.cos(i / nl * Math.PI), .6), w0 = j / nc * 2 - 1, v = w0 + bi * (1 - w0 * w0), p = S(u, v), A = S(Math.min(1, u + .05), v), B = S(Math.max(0, u - .05), v), C = S(u, Math.min(1, v + .16)), D = S(u, Math.max(-1, v - .16)), ux = A[0] - B[0], uy = A[1] - B[1], uz = A[2] - B[2], wx = C[0] - D[0], wy = C[1] - D[1], wz = C[2] - D[2]; let nx = wy * uz - wz * uy, ny = wz * ux - wx * uz, nz = wx * uy - wy * ux; const m = 1 / (Math.hypot(nx, ny, nz) || 1), t = lerp(t0, t1, u);
     nx = nx * m + (u - .5) * .5 * ca; nz = nz * m + (u - .5) * .5 * sa; ny = ny * m + .10;    // les bouts s'arrondissent
     g.v(p[0], p[1], p[2], nx, ny, nz, .004 + u * .49, .752 + (.5 + .5 * fl * v) * .245, Math.min(1, aoT(clamp(t)) + .1) * (1 - .45 * v * v), 1, .15 + .85 * clamp(t) * len, ph); }
   g.grid(b, nl, nc, sj, nl % 2 ? 1 : 2);
@@ -235,7 +258,7 @@ function conifer(o, lod) {
 // La neige du sol au pied : elle remonte dans les branches basses, ou se creuse en entonnoir autour d'un tronc nu, avec un bourrelet
 function collet(g, R, h, creux, sx, lod) {
   const b = g.P.length / 3, n = lod ? 12 : 22, m = lod ? 4 : 7, pr = creux ? (f) => (.1 + smooth(.08, .42, f)) * (1 - f) ** 1.3 * 1.8 : (f) => (1 - f * f) ** 1.5;
-  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) { const a = -i / n * 6.28318, f = j / m, c = Math.cos(a), s = Math.sin(a), q = R * f * (.75 + .38 * fbm(c * 1.4 + sx, s * 1.4, 2, 31)), am = .5 + fbm(c * f * 2 + sx, s * f * 2, 2, 33), sl = -(pr(Math.min(1, f + .04)) - pr(Math.max(0, f - .04))) / .08 * h / R * am; g.v(c * q, h * pr(f) * am, s * q, c * sl, 1, s * sl, .03 + .43 * i / n, .875 + .105 * f, lerp(creux ? .3 : .42, 1, smooth(.1, creux ? .6 : 1, f)), .9, 0, f); }
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) { const a = -i / n * 6.28318, f = j / m, c = Math.cos(a), s = Math.sin(a), q = R * f * (.75 + .38 * fbm(c * 1.4 + sx, s * 1.4, 2, 31)), am = .5 + fbm(c * f * 2 + sx, s * f * 2, 2, 33), sl = -(pr(Math.min(1, f + .04)) - pr(Math.max(0, f - .04))) / .08 * h / R * am; g.v(c * q, h * pr(f) * am, s * q, c * sl, 1, s * sl, .03 + .43 * i / n, .875 + .045 * f, lerp(creux ? .3 : .42, 1, smooth(.1, creux ? .6 : 1, f)), .9, 0, f); }
   g.grid(b, n, m, 0);
 }
 function twigCard(g, x, y, z, a, l, el, ao, ph) { const ca = Math.cos(a), sa = Math.sin(a), b = g.P.length / 3, w = l * .42, tw = ph * 2 - 1; for (let s = 0; s < 2; s++) for (let c = 0; c < 2; c++) { const q = (c - .5) * w; g.v(x + ca * l * s - sa * q * tw, y + s * l * el + q * .85, z + sa * l * s + ca * q * tw, ca, .6, sa, .757 + s * .236, .757 + c * .236, ao, .5, s * .3, ph); } g.grid(b, 1, 1); }
@@ -289,7 +312,7 @@ const NV = VARIANTS.length, BROAD = 10, SHRUB = 13, AZ = 8, EL = [0, .46, .98], 
 const RA = LEGER ? 10 : 18, RC = LEGER ? 8 : 15, RB = LEGER ? 24 : 39, RMAX = RB + 3, NUE = LEGER ? .62 : 1, RP = LEGER ? RMAX / NUE : RMAX * 1.12, RO = LEGER ? 26 : 50, RF = LEGER ? 48 : 80;   // limites entre niveaux (distance ramenée à un arbre de 9 u ; RC : vraies branches des chargés, deux fois plus lourds) ; RO : ombre portée par les vraies branches. Téléphone : deux fois moins de pixels en hauteur, chaque niveau commence donc plus tôt, à la même taille à l'écran ; NUE : sauf les feuillus, dont l'image cuite floute les branches nues. RP : pavés à trier arbre par arbre
 
 const NEAR_VS = /* glsl */`${HEAD}${TREE_GLSL}
-attribute vec4 aX; uniform vec3 uTone; uniform sampler2D uSlope; varying float vH;
+attribute vec4 aX; uniform vec3 uTone; uniform float uJupe; uniform sampler2D uSlope; varying float vH;
 varying vec2 vUv; varying vec3 vN, vT, vF, vTint, vW; varying vec4 vC, vE; // vC : occlusion, genre, neige, soleil ; vE : fondu, givre, contre-jour, bas mouillé
 void main(){
   vec4 A=vec4(0.,0.,0.,1.), B=vec4(0.,0.,.5,1.); float snow=1.; vE=vec4(1.,0.,0.,0.);
@@ -313,13 +336,14 @@ void main(){
 #endif
 #ifndef BAKE
   r.xz+=treeLean(B.z)*r.y;
-  vec4 g=texelFetch(uSlope,ivec2(int(aId.x+.5)&255,int(aId.x+.5)>>8),0); vec3 P=A.xyz+r; P.y-=.1; g.z+=abs(aId.z); float col=step(.85,aX.y)*step(aX.y,.95); if(col>.5){ if(aId.z<=0.||uCastOn>.35){ gl_Position=vec4(0.,0.,-2.,1.); return; } P.y=A.y+g.z+dot(g.xy,r.xz)+q.y*A.w-.05*aX.w; } // collet : il épouse la pente, et n'existe que sur la neige, hors du plein soleil où son ombre propre le trahirait
+  vec4 g=texelFetch(uSlope,ivec2(int(aId.x+.5)&255,int(aId.x+.5)>>8),0); vec3 P=A.xyz+r; P.y-=.1; P.y+=uJupe*step(.25,aX.y)*(1.-smoothstep(.02,.34,q.y))*clamp(dot(g.xy,r.xz)*.7,-.06*A.w,.06*A.w); g.z+=abs(aId.z); // les branches basses suivent la pente
+  float col=step(.85,aX.y)*step(aX.y,.95); if(col>.5){ if(aId.z<=0.||uCastOn>.35){ gl_Position=vec4(0.,0.,-2.,1.); return; } P.y=A.y+g.z+dot(g.xy,r.xz)+q.y*A.w-.05*aX.w; } // collet : il épouse la pente, et n'existe que sur la neige, hors du plein soleil où son ombre propre le trahirait
 #ifdef OMBRE
   gl_Position=projectionMatrix*viewMatrix*vec4(P,1.); return;
 #endif
-  vW=uCam-P; vH=col>.5?9.:r.y-.1-g.z-dot(g.xy,r.xz); if(col>.5) vN=normalize(vN-vec3(g.x,0.,g.y)); vTint*=treeTint(B); float hy=clamp(q.y,0.,1.); vC.x*=treeDeep(B,hy); vE.y=treeRime(A,B); vE.z=backLit(P); vE.w=(1.-snow)*smoothstep(1420.,1250.,A.y/.3+1000.)*mix(1.,.55,hy);
+  vW=uCam-P; vH=col>.5?9.+aX.w:P.y-A.y-g.z-dot(g.xy,r.xz); if(col>.5) vN=normalize(vN-vec3(g.x,0.,g.y)); vTint*=treeTint(B); float hy=clamp(q.y,0.,1.); vC.x*=treeDeep(B,hy); vE.y=treeRime(A,B); vE.z=backLit(P); vE.w=(1.-snow)*smoothstep(1420.,1250.,A.y/.3+1000.)*mix(1.,.55,hy);
   vec3 rn=normalize(vec3(r.x,.001+.25*length(r.xz),r.z)); vC.w=treeSunNear(P,vN,smoothstep(-.55,.45,dot(rn,uSunDir)),A,B); // face éclairée du houppier
-  fogTF(P,vT,vF); vF*=voile(vT); gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
+  fogTF(P,vT,vF); gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
 #else
   gl_Position=projectionMatrix*viewMatrix*vec4(r,1.);
 #endif
@@ -327,10 +351,18 @@ void main(){
 // Matière d'un arbre, la même de près et cuite : k neige posée, b vert ou bois, gv givre
 const LEAF_GLSL = /* glsl */`
 vec3 treeLit(vec3 alb, vec3 n, float sun, float ao, float back){ return propLit(alb,n,sun,ao)+alb*atmosDirect(sun*back*.55*smoothstep(.45,1.,ao)); }
+// Dans la brume, l'arbre cache la lumière qui vient de derrière : sa silhouette reste plus sombre que le fond, puis se perd. Vu par-dessous ou au ras du plafond, jamais plus sombre que la couche moyenne (F) :
+// clouds.js la retire de l'image, et un arbre passé sous zéro y restait en découpe grise et plate. y : altitude au milieu du trajet, qui dit si ce trajet est vraiment dans le nuage
+vec3 treeFog(vec3 c, vec3 T, vec3 F, float y){ c*=T; vec3 v=c-F*.75*T.g*(1.-T.g); return F+max(v,mix(c*.35,v,smoothstep(mix(uFogY.x,uFogY.y,.46),mix(uFogY.x,uFogY.y,.64),y)*smoothstep(.25,.55,uDans))); }
 `;
 const NEAR_FS = /* glsl */`${HEAD}${LEAF_GLSL}
 uniform sampler2D uMap; uniform float uTwig; varying float vH; varying vec2 vUv; varying vec3 vN, vT, vF, vTint, vW; varying vec4 vC, vE;
 float bayer(vec2 p){ ivec2 q=ivec2(p)&3; int a=q.x^q.y; return (float(((a&1)<<3)|((q.y&1)<<2)|((a&2))|((q.y&2)>>1))+.5)/16.; }
+#ifdef BAKE
+#define POUDRE .45
+#else
+#define POUDRE (.14+.86*po)
+#endif
 void main(){
   vec4 t=texture2D(uMap,vUv); float kS=step(.75,vC.y), kF=step(.25,vC.y)*(1.-kS), kW=1.-kS-kF, pose=0.; if(kS>.5&&gl_FrontFacing) discard; // bourrelet : vu de dessus seulement
   vec2 gx=dFdx(vUv), gy=dFdy(vUv), dx=gx*1024., dy=gy*1024.; float ly=length(dy), lod=max(0.,.5*log2(max(dot(dx,dx),ly*ly)+1e-6)), thr=mix(1.08,.20,smoothstep(.22,.82,vC.z));
@@ -338,30 +370,36 @@ void main(){
   if(uTwig*kF>.5){ float bas=texture2D(uMap,vUv-gy/max(ly,1e-4)*max(ly,3.6)).a*smoothstep(.24,.80,vC.z); pose=clamp(bas-t.a*.65,0.,1.)/max(max(bas,t.a),.05); t.a=max(t.a,bas); }
   vec3 n=normalize(vN);
 #ifndef BAKE
-  if(kS>.5) t.a*=smoothstep(-.05,.24,abs(dot(n,normalize(vW)))+.42*(t.r-.62));  // bord vu de profil : la neige s'effrite
+  vec3 px=-dFdx(vW), py=-dFdy(vW);
+  if(kS>.5) t.a*=smoothstep(-.03,.38,dot(n,normalize(vW))+.7*(t.r-.70));  // bord vu de profil : la neige s'effrite. Au-delà de l'horizon du paquet, plus rien : une valeur absolue y laissait une bande blanche derrière une fente noire
 #endif
   // Bord net de près ; dès qu'un pixel couvre plusieurs brins, la part couverte elle-même : les brins fins se fondent, ils ne se cassent pas en points
   float th=mix(mix(.24,.4,uTwig),thr,kS), net=(t.a-th)/max(fwidth(t.a),.04)+.5, a=kS+kF>.5?clamp(mix(net,t.a*mix(2.1,1.6,uTwig)-.10,(1.-kS)*smoothstep(.5,1.7,lod)),0.,1.):1.;
 #ifdef OMBRE
   if(a<.5) discard; gl_FragColor=vec4(1.); return;
 #endif
-  float ao=vC.x, dust=kF*(1.-uTwig)*smoothstep(.2,.95,n.y)*smoothstep(.02,.10,t.g)*.45+kF*uTwig*pose+kW*smoothstep(.35,.8,n.y)*step(.1,vC.z);
 #ifdef BAKE
   if(a<=(kS>.5?.5:fract(bayer(gl_FragCoord.xy)+vH))) discard;    // seize pas par point cuit, décalés d'un rameau à l'autre : la moyenne est la vraie couverture, sans grain
+#else
+  if(kS>.5&&vC.y<.95){ a=smoothstep(.72,.42,vH-9.+.5*(t.r-.62)); } // collet : il se perd dans la neige du sol
+  a=fadeA(a,vE.x,gl_FragCoord.xy); if(a<.03) discard;
+#endif
+  float kN=kF*(1.-uTwig), po=clamp(t.b/t.g*2.63-.895,0.,1.), ao=vC.x, dust=kN*smoothstep(.2,.95,n.y)*smoothstep(.02,.10,t.g)*POUDRE+kF*uTwig*pose+kW*smoothstep(.35,.8,n.y)*step(.1,vC.z); // po : poudre()
+#ifdef BAKE
   #if BAKE==1
   gl_FragColor=vec4(sqrt(mix(dot(t.rgb*vTint,vec3(.3,.6,.1)),.062,kS)*2.),max(kS*(.45+.55*t.a),dust),ao,1.);
   #else
   n/=abs(n.x)+abs(n.y)+abs(n.z); vec2 e=n.y>=0.?n.xz:(1.-abs(n.zx))*sign(n.xz); gl_FragColor=vec4(e*.5+.5,kW,1.);
   #endif
 #else
-  if(kS>.5&&vC.y<.95){ float f=(vUv.y-.875)/.105; a=smoothstep(.72,.42,f+.5*(t.r-.55)); } // collet : il se perd dans la neige du sol
-  a=fadeA(a,vE.x,gl_FragCoord.xy); if(a<.03) discard;
   // Givre : il blanchit le bout des aiguilles et la face au vent des troncs ; neige fondue : aiguilles et écorce mouillées, plus sombres
   float gv=vE.y*(kF*(.6+.55*treeVent(n))*smoothstep(.25,.85,ao)*(.35+.65*smoothstep(.0,.10,t.g))+kW*smoothstep(.0,.7,dot(n.xz,WIND)+(t.r-.1)*1.5)); vec3 b=t.rgb*vTint*(1.-mix(.28,.14,uTwig)*vE.w);
-  vec3 alb=mix(mix(b,SNOW_ALB,clamp(max(gv,dust*mix(smoothstep(.12,.62,vC.z)*mix(1.,1.45,kF),1.,uTwig*kF)),0.,1.)),SNOW_ALB*(.8+.2*(vC.y<.95?1.:t.r)),kS); if(kS>.5){ vec3 t1=normalize(vec3(n.y,-n.x,.001)); n=normalize(n-(t1*(t.g-.5)+cross(n,t1)*(t.b-.5))*(vC.y<.95?.35:1.9)); ao*=vC.y<.95?1.:.62+.42*t.r; } // bosses de neige
+  vec3 alb=mix(mix(b,SNOW_ALB,clamp(max(gv,dust*mix(smoothstep(.12,.62,vC.z)*mix(1.,1.45,kF),1.,uTwig*kF)),0.,1.)),SNOW_ALB*(.8+.2*(vC.y<.95?1.:t.r)),kS); if(kS>.5){ vec3 r1=cross(py,n), r2=cross(n,px), tu=r1*gx.x+r2*gy.x, tv=r1*gx.y+r2*gy.y; vec2 e=(t.gb-.5)*(vC.y<.95?.35:1.9)*sign(dot(px,r1))*inversesqrt(vec2(dot(tu,tu),dot(tv,tv))+1e-18); // bosses de neige : la pente cuite, dans le vrai sens de la branche
+    n=normalize(n-tu*e.x-tv*e.y); ao*=vC.y<.95?1.:.48+.58*t.r; }
+  ao*=1.-.32*kN*(1.-po)*clamp(vC.z*2.-.4,0.,1.); // aiguilles à l'ombre du paquet qu'elles portent
   // Pied du tronc : occlusion, et la neige qui remonte contre l'écorce tant qu'il en reste assez
   float ap=kW*smoothstep(.16,-.02,vH-t.r*.5+.05)*smoothstep(.55,.8,vC.z); alb=mix(alb,SNOW_ALB,ap); n=normalize(mix(n,vec3(0.,1.,0.),ap*.6)); ao*=mix(.45,1.,smoothstep(-.05,.5,vH));
-  gl_FragColor=vec4(treeLit(alb,n,vC.w,ao,vE.z)*vT+vF,a);
+  gl_FragColor=vec4(treeFog(treeLit(alb,n,vC.w,ao,vE.z),vT,vF,uCam.y-.5*vW.y),a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 #endif
@@ -374,19 +412,23 @@ const ATLAS_GLSL = /* glsl */`
 vec2 cell(vec2 cr, float v, vec2 q){ return (vec2(mod(v,${COLS}.)*${AZ}.+mod(cr.x,${AZ}.),floor(v/${COLS}.)*3.+min(cr.y,2.))+q)/vec2(${AZ * COLS}.,${ROWS}.); }
 `;
 const FAR_VS = /* glsl */`${HEAD}${TREE_GLSL}${VIEW_GLSL}
-uniform vec4 uEnv[${NV * 3}]; uniform sampler2D uSlope; varying float vH; varying vec2 vQ, vR; varying vec3 vT, vF, vTint, vFr; varying vec4 vS, vE;
+uniform vec4 uEnv[${NV * 3}]; uniform float uJupe[${NV}]; uniform sampler2D uSlope; varying vec3 vH; varying vec2 vQ, vR; varying vec3 vT, vF, vTint, vFr; varying vec4 vS, vE;
 void main(){
   vE.x=fadeT(aId.y); if(vE.x<=0.){ gl_Position=vec4(0.,0.,-2.,1.); return; }
   vec4 A,B; treeData(A,B); float v=floor(B.y), W=uVar[int(v)]*A.w*B.w; vec3 c=A.xyz+vec3(0.,A.w*${(.5 - BAS / 2).toFixed(3)}-.1,0.), D=uCam-c; float L=length(D); D/=L; float el=asin(clamp(D.y,-1.,1.));
   vec3 R=normalize(vec3(D.z,0.,-D.x)), U=cross(D,R); float hh=${(.5 + BAS / 2).toFixed(3)}*A.w*cos(max(el,0.))+W*sin(max(el,0.)), h=position.y*.5+.5; vFr=treeView(D,el,B.x,v); int e=int(v)*3+int(min(vFr.y,1.)), j=int(h*3.+.5); float X=position.x*max(uEnv[e][j],uEnv[e+1][j]);
   vec3 ax=c+U*(position.y*hh), P=ax+R*(X*W); vQ=vec2(X*.5+.5,h); h=max(0.,h*${(1 + BAS).toFixed(2)}-${BAS.toFixed(2)}); P.xz+=treeLean(B.z)*(h*A.w);
-  int id=int(aId.x+.5); vec4 g=texelFetch(uSlope,ivec2(id&255,id>>8),0); vH=P.y-A.y-g.z-dot(g.xy,P.xz-A.xz);   // hauteur au-dessus de la pente
-  float snow=treeSnow(A,B), px=2.*hh/L*uPx; vS=vec4(treeDeep(B,h),max(0.,log2(${TH}./max(px,1.))),snow,treeSun(ax,A,B)); vR=vec2(cos(B.x),sin(B.x));
+  int id=int(aId.x+.5); vec4 g=texelFetch(uSlope,ivec2(id&255,id>>8),0); g.z+=abs(aId.z);
+  // vH : hauteur au-dessus de la pente dans le plan de l'image, ce qu'y gagne le devant de l'arbre, et l'altitude pour treeFog. Ses branches basses sont av rayons plus près de l'oeil, où la pente est plus basse :
+  // les juger au tronc coupait le pied de l'arbre, qui flottait au-dessus de son ombre. .3 : le pied tombe où tombe celui de l'arbre proche. Elles passent aussi devant la neige qui monte vers le tronc ; si l'image cuite s'arrête plus haut, son bas s'étire jusqu'au sol
+  float av=uJupe[int(v)]*.3*W*(1.-h); vH=vec3(P.y-A.y-g.z-dot(g.xy,P.xz-A.xz),av*max(0.,D.y-dot(g.xy,D.xz)),.5*(P.y+uCam.y)); if(position.y<-.9&&av>0.){ float s=clamp(vH.x+vH.y+.05*A.w,0.,.1*A.w); P-=U*s; vH.x-=s; }
+  // Tiré vers l'oeil sans bouger à l'écran : le bas passe devant la neige qui monte vers le tronc et devant l'ombre de sa cuvette (FOOT_VS), qui y traçaient une coupe droite. De moins en moins vers la cime : plus haut, le rocher ou le voisin placé devant doit rester devant
+  float snow=treeSnow(A,B), px=2.*hh/L*uPx; vS=vec4(treeDeep(B,h)*(v<${BROAD - .5}?mix(1.-.22*snow,1.,smoothstep(40.,110.,L/clamp(A.w/9.,.65,1.1))):1.),max(0.,log2(${TH}./max(px,1.))),snow,treeSun(ax,A,B)); vR=vec2(cos(B.x),sin(B.x));
   vE.y=treeRime(A,B); vE.z=backLit(P); vE.w=(1.-snow)*smoothstep(1420.,1250.,A.y/.3+1000.)*mix(1.,.55,h);
-  vTint=treeTint(B); fogTF(P,vT,vF); vF*=voile(vT); gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
+  vTint=treeTint(B); fogTF(P,vT,vF); P+=normalize(uCam-P)*uJupe[int(v)]*(.8*W+1.2)*(1.-h)*(1.-h); gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
 }`;
 const FAR_FS = /* glsl */`${HEAD}${LEAF_GLSL}${ATLAS_GLSL}
-uniform sampler2D uA, uB; varying float vH; varying vec2 vQ, vR; varying vec3 vT, vF, vTint, vFr; varying vec4 vS, vE;
+uniform sampler2D uA, uB; varying vec3 vH; varying vec2 vQ, vR; varying vec3 vT, vF, vTint, vFr; varying vec4 vS, vE;
 void main(){
 #ifdef RAMURE
   const float br=1.;
@@ -399,11 +441,12 @@ void main(){
   if(a.a<.02+.03*br) discard; a.rgb/=a.a; b/=a.a;
 #ifdef RAMURE
   // Feuillus nus : vraie transparence (mélange, rangés du fond vers l'oeil). La couverture cuite est la bonne à toute distance ; sans neige, la part qu'elle occupait redevient du jour
-  float pose=smoothstep(.24,.80,vS.z), k=clamp(a.a*(1.-a.g*(1.-pose)*.9)*1.18,0.,1.); if(v>12.5) k=clamp(k*1.35-.22,0.,1.)*smoothstep(.0,.26,vH+.30*(a.a-.45)); k*=vE.x; if(k<.055) discard;
+  float pose=smoothstep(.24,.80,vS.z), k=clamp(a.a*(1.-a.g*(1.-pose)*.9)*1.18,0.,1.); if(v>12.5) k=clamp(k*1.35-.22,0.,1.)*smoothstep(.0,.26,vH.x+.30*(a.a-.45)); k*=vE.x; if(k<.055) discard;
 #else
-  float thr=mix(1.05,.44,smoothstep(.22,.82,vS.z)), s=max(mix(smoothstep(thr-.14,thr+.14,a.g),clamp(a.g*1.15,0.,1.)*smoothstep(1.0,.5,thr),clamp(vS.y*.7,0.,1.)),min(a.g,.24)*1.25*smoothstep(.12,.62,vS.z));
+  float thr=mix(1.05,.42,smoothstep(.22,.82,vS.z)), s=max(mix(smoothstep(thr-.14,thr+.14,a.g),clamp(a.g*1.15,0.,1.)*smoothstep(1.0,.5,thr),clamp(vS.y*.7,0.,1.)),min(a.g,.24)*1.25*smoothstep(.12,.62,vS.z));
   float nu=0., ha=0.; if(vS.y<1.&&a.g*1.2>s+.05){ nu=clamp(a.g*1.2-s,0.,1.)*smoothstep(1.,.1,vS.y); ha=.5+.5*sin(vQ.x*210.+4.*sin(vQ.y*47.+vR.x*9.))*sin(vQ.y*330.+3.*sin(vQ.x*39.)); a.a-=.42*nu*(1.-ha); } // hachures d'aiguilles là où le manchon a fondu
-  float k=fadeA(clamp((a.a*(1.+vS.y*.12)-.5)*1.35+.52,0.,1.)*smoothstep(.0,.30,vH+.55*(a.g-.62)-.08*sin(vQ.x*31.+vR.x*9.)),vE.x,gl_FragCoord.xy); if(k<.06) discard;
+  float q2=(vQ.x*2.-1.)*(vQ.x*2.-1.), on=sin(vQ.x*31.+vR.x*9.), k=fadeA(clamp((a.a*(1.+vS.y*.12)-.5)*1.35+.52,0.,1.)*smoothstep(.0,.30,vH.x+vH.y*(1.-q2)+.55*(a.g-.62)-.08*on)
+    *smoothstep(.0,.03,vQ.y-.012-.07*q2-.018*on),vE.x,gl_FragCoord.xy); if(k<.06) discard; // le bas de l'image cuite est droit : on l'arrondit et on l'effrange
 #endif
   vec2 e=b.xy*2.-1.; vec3 n=vec3(e.x,1.-abs(e.x)-abs(e.y),e.y); if(n.y<0.) n.xz=(1.-abs(n.zx))*sign(n.xz); n=normalize(n); n=vec3(vR.x*n.x+vR.y*n.z,n.y,vR.x*n.z-vR.y*n.x);
   // Neige : elle se défait par paquets de près, en moyenne de loin
@@ -413,7 +456,7 @@ void main(){
 #else
   l*=1.+nu*(ha*.75-.38); float gv=vE.y*(.6+.55*treeVent(n))*smoothstep(.25,.85,a.b)*(.12+.6*(1.-b.z)); vec3 c=l*mix(vec3(.94,1.05,.78),vec3(1.42,.90,.62),b.z);
 #endif
-  vec3 alb=mix(c*vTint*(1.-.32*vE.w),SNOW_ALB,clamp(max(s,gv),0.,1.)); gl_FragColor=vec4(treeLit(alb,n,sh,ao,vE.z)*vT+vF,k);
+  vec3 alb=mix(c*vTint*(1.-.32*vE.w),SNOW_ALB,clamp(max(s,gv),0.,1.)); gl_FragColor=vec4(treeFog(treeLit(alb,n,sh,ao,vE.z),vT,vF,vH.z),k);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -475,12 +518,13 @@ export class Forest {
     const SL = new Float32Array(256 * rows * 4); for (let i = 0; i < n; i++) { const X = this.x[i], Z = this.z[i], e = 1.1, G = (a, b) => w.hf.height(a, b), a = G(X + e, Z), b = G(X - e, Z), c = G(X, Z + e), d = G(X, Z - e); SL[i * 4] = (a - b) / 2 / e; SL[i * 4 + 1] = (c - d) / 2 / e; SL[i * 4 + 2] = (a + b + c + d) / 4 - D[i * 8 + 1]; }
     const sl = new THREE.DataTexture(SL, 256, rows, THREE.RGBAFormat, THREE.FloatType); sl.needsUpdate = true;
     const maps = this.maps = [coniferTexture(), broadTexture()], U = { ...propUniforms, uData: { value: tex } };
-    this.group = new THREE.Group(); this.group.name = 'forêt'; this.near = [[], []]; const geos = [[], []], tone = (t) => ({ value: new THREE.Vector3(...(t || [1, 1, 1])) });
+    this.group = new THREE.Group(); this.group.name = 'forêt'; this.near = [[], []]; const geos = [[], []], jupe = VARIANTS.map(([, o], v) => (v < BROAD && !o.bare ? smooth(.17, .06, o.c0) : 0)),   // jupe : 1, garni jusqu'au sol ; 0, tronc nu
+      tone = (t) => ({ value: new THREE.Vector3(...(t || [1, 1, 1])) });
     const list = (g, cap, k = 3) => { const at = new THREE.InstancedBufferAttribute(new Float32Array(cap * k), k); at.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aId', at); g.instanceCount = 0; return { g, at, cap, k, n: 0, mesh: null }; };
     const add = (g, m, name, order) => { const me = new THREE.Mesh(g, m); me.frustumCulled = false; me.renderOrder = order; me.name = name; me.visible = false; this.group.add(me); return me; };
     VARIANTS.forEach(([mk, o, tx, tn], v) => { for (const lod of [0, 1]) {
       const g = geos[lod][v] = mk(o, lod), e = list(g, lod ? 1200 : 220), n = g.index.count; this.near[lod].push(e);
-      const m = new THREE.ShaderMaterial({ uniforms: { ...U, uMap: { value: maps[tx] }, uTone: tone(tn), uTwig: { value: tx }, uSlope: { value: sl } }, vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide, ...COVER });
+      const m = new THREE.ShaderMaterial({ uniforms: { ...U, uMap: { value: maps[tx] }, uTone: tone(tn), uTwig: { value: tx }, uSlope: { value: sl }, uJupe: { value: jupe[v] } }, vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide, ...COVER });
       e.parts = [[0, g.haut, -206 + lod, 'haut'], [g.haut, n - g.haut, 2 + lod, 'pied']].filter((p) => p[1]).map(([a, b, o, nom]) => { const q = new THREE.InstancedBufferGeometry(); for (const k in g.attributes) q.setAttribute(k, g.attributes[k]); q.setIndex(g.index); q.setDrawRange(a, b); return add(q, m, `arbre ${v} niveau ${lod} ${nom}`, o); });
     } });
     this.W = VARIANTS.map((_, v) => Math.max(geos[0][v].R, geos[1][v].R) * 1.015);
@@ -491,15 +535,15 @@ export class Forest {
     this._bake(maps, geos[0]);
     // Imposteurs : l'anneau (dates de fondu, trié) et le lointain partagent une matière. Dessinés avant le sol, dont la matière coûte dix fois plus et qu'ils cachent
     const quad = (rows) => { const g = new THREE.InstancedBufferGeometry(), P = [], I = []; for (let j = 0; j <= rows; j++) { P.push(-1, j / rows * 2 - 1, 0, 1, j / rows * 2 - 1, 0); if (j < rows) { const a = j * 2; I.push(a, a + 1, a + 3, a, a + 3, a + 2); } } g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); g.setIndex(I); return g; };
-    const fm = this.farMat = new THREE.ShaderMaterial({ uniforms: { ...U, uA: { value: this.rt[0].texture }, uB: { value: this.rt[1].texture }, uVar: { value: this.W }, uEnv: { value: env }, uPx: { value: 1000 }, uSlope: { value: sl } }, vertexShader: FAR_VS, fragmentShader: allegerArbres(FAR_FS), ...COVER });
+    const fm = this.farMat = new THREE.ShaderMaterial({ uniforms: { ...U, uA: { value: this.rt[0].texture }, uB: { value: this.rt[1].texture }, uVar: { value: this.W }, uEnv: { value: env }, uPx: { value: 1000 }, uSlope: { value: sl }, uJupe: { value: jupe } }, vertexShader: FAR_VS, fragmentShader: allegerArbres(FAR_FS), ...COVER });
     // Feuillus nus : mélangés à ce qui est derrière, donc après tout ce qui est opaque et du plus lointain au plus proche
     const fb = this.boisMat = new THREE.ShaderMaterial({ defines: { RAMURE: 1 }, uniforms: fm.uniforms, vertexShader: FAR_VS, fragmentShader: allegerArbres(FAR_FS), blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-    this.ring = list(quad(3), 6000, 2); this.ring.mesh = add(this.ring.g, fm, 'imposteurs proches', -202); this.far = list(quad(3), n, 2); this.far.mesh = add(this.far.g, fm, 'imposteurs', -201);
+    this.ring = list(quad(3), 6000); this.ring.mesh = add(this.ring.g, fm, 'imposteurs proches', -202); this.far = list(quad(3), n, 2); this.far.mesh = add(this.far.g, fm, 'imposteurs', -201);
     this.bois = list(quad(3), this.nf + 1, 2); this.bois.mesh = add(this.bois.g, fb, 'feuillus', 4); this.taillis = list(quad(3), 5000, 2); this.taillis.mesh = add(this.taillis.g, fb, 'feuillus proches', 5); this.tq = new Uint32Array(5000); this.tt = new Float32Array(5000); this.nt = 0;
     if (ctx.shadows) { // arbres proches : leurs branches allégées portent l'ombre, dans les deux premières distances
-      this.real = VARIANTS.map(([, , tx, tn], v) => { const g = geos[1][v].clone(); g.setIndex(geos[1][v].ombre); const e = list(g, 500), sm = new THREE.ShaderMaterial({ defines: { OMBRE: 1 }, uniforms: { ...U, uMap: { value: maps[tx] }, uTone: tone(tn), uSlope: { value: sl }, uTwig: { value: tx } }, vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide, colorWrite: false }); e.mesh = add(g, sm, `ombre ${v}`, 0); e.mesh.layers.set(CAST); ctx.shadows.add(e.mesh, sm); return e; });
+      this.real = VARIANTS.map(([, , tx, tn], v) => { const g = geos[1][v].clone(); g.setIndex(geos[1][v].ombre); const e = list(g, 500), sm = new THREE.ShaderMaterial({ defines: { OMBRE: 1 }, uniforms: { ...U, uMap: { value: maps[tx] }, uTone: tone(tn), uSlope: { value: sl }, uTwig: { value: tx }, uJupe: { value: jupe[v] } }, vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide, colorWrite: false }); e.mesh = add(g, sm, `ombre ${v}`, 0); e.mesh.layers.set(CAST); ctx.shadows.add(e.mesh, sm); return e; });
       // liste refaite pour chaque distance d'ombre : pavés vus par le soleil
-      const e = list(quad(1), 26000, 2), sm = new THREE.ShaderMaterial({ uniforms: { ...fm.uniforms, uPx: { value: 1 }, uSkirt: { value: VARIANTS.map(([, o], v) => (v < BROAD && !o.bare ? .16 * smooth(.17, .06, o.c0) : 0)) } }, vertexShader: CAST_VS, fragmentShader: CAST_FS, side: THREE.DoubleSide, colorWrite: false }), F = new THREE.Frustum(), M4 = new THREE.Matrix4(); e.mesh = add(e.g, sm, "ombres d'arbres", 0); e.mesh.layers.set(CAST);
+      const e = list(quad(1), 26000, 2), sm = new THREE.ShaderMaterial({ uniforms: { ...fm.uniforms, uPx: { value: 1 }, uSkirt: { value: jupe.map((k) => .16 * k) } }, vertexShader: CAST_VS, fragmentShader: CAST_FS, side: THREE.DoubleSide, colorWrite: false }), F = new THREE.Frustum(), M4 = new THREE.Matrix4(); e.mesh = add(e.g, sm, "ombres d'arbres", 0); e.mesh.layers.set(CAST);
       ctx.shadows.add(e.mesh, sm, (cam, i) => { const P = F.setFromProjectionMatrix(M4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).planes, a = e.at.array, { x, z, k, D, real } = this, px = this.lp.x, pz = this.lp.z; const fort = i < 2 && atmosUniforms.uCastOn.value > .35; let n = 0; for (const o of real) o.n = 0; sm.uniforms.uPx.value = SIZE / 2 / cam.top;
         for (const c of C) { let ok = true; for (let q = 0; q < 4 && ok; q++) { const N = P[q].normal; ok = N.x * c.x + N.y * c.y + N.z * c.z + P[q].constant > -c.r - 4; } if (!ok) continue; const vrai = fort && Math.hypot(c.x - px, c.z - pz) < c.r + RO * 1.7;
           for (let q = c.a, end = Math.min(c.a + c.n, c.a + e.cap - n); q < end; q++) {
@@ -522,7 +566,7 @@ export class Forest {
     this.rt = [1, 2].map((pass) => {
       const tw = TW / pass, th = TH / pass, rt = new THREE.WebGLRenderTarget(AZ * COLS * tw, ROWS * th, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); rt.texture.generateMipmaps = false; R.setClearColor(0, 0);
       quad.material.defines = { PASS: pass, N: SS * pass, BG: pass === 1 ? 'vec3(.3,.3,.6)' : 'vec3(.5,.5,.0)' }; quad.material.needsUpdate = true;
-      const ms = maps.map((t, i) => new THREE.ShaderMaterial({ defines: { BAKE: pass }, uniforms: { ...propUniforms, uData: { value: null }, uSlope: { value: null }, uMap: { value: t }, uTwig: { value: i }, uTone: { value: new THREE.Vector3() } }, vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide }));
+      const ms = maps.map((t, i) => new THREE.ShaderMaterial({ defines: { BAKE: pass }, uniforms: { ...propUniforms, uData: { value: null }, uSlope: { value: null }, uMap: { value: t }, uTwig: { value: i }, uTone: { value: new THREE.Vector3() }, uJupe: { value: 0 } }, vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide }));
       VARIANTS.forEach(([, , tx, tn], v) => {
         const g = geos[v].clone(), W = this.W[v]; g.setAttribute('aId', id); g.instanceCount = 1; const mesh = new THREE.Mesh(g, ms[tx]); ms[tx].uniforms.uTone.value.set(...(tn || [1, 1, 1])); ms[tx].uniformsNeedUpdate = true; mesh.frustumCulled = false; S.add(mesh); big.viewport.set(0, 0, big.width, big.height); R.setRenderTarget(big); R.clear();
         for (let e = 0; e < 3; e++) for (let a = 0; a < AZ; a++) {
@@ -571,7 +615,7 @@ export class Forest {
     const p = q * 8, D = this.D, h = D[p + 3], y = D[p + 1], w = (this.W[this.v[q]] * D[p + 7] + .17) * h + .6 + .09 * d, P = this.F.planes; for (let i = 0; i < 4; i++) { const N = P[i].normal; if (N.x * this.x[q] + N.y * (N.y > 0 ? y + h : y - .5) + N.z * this.z[q] + P[i].constant < -w) return false; } return true;
   }
   _pied(q, t) { const f = this.foot; if (f.n >= f.cap) return; const a = f.at.array, o = f.n++ * 3; a[o] = q; a[o + 1] = t; a[o + 2] = this._sol(q); }
-  _emit(l, q, t) { if (l === 2 && this.v[q] >= BROAD) { if (this.nt < 5000) { this.tq[this.nt] = q; this.tt[this.nt++] = t; } return; } const e = l === 2 ? this.ring : this.near[l][this.v[q]]; if (e.n < e.cap) { const a = e.at.array, o = e.n++ * e.k; a[o] = q; a[o + 1] = t; if (l < 2) a[o + 2] = this._sol(q); } }
+  _emit(l, q, t) { if (l === 2 && this.v[q] >= BROAD) { if (this.nt < 5000) { this.tq[this.nt] = q; this.tt[this.nt++] = t; } return; } const e = l === 2 ? this.ring : this.near[l][this.v[q]]; if (e.n < e.cap) { const a = e.at.array, o = e.n++ * e.k; a[o] = q; a[o + 1] = t; a[o + 2] = this._sol(q); } }
   _lists(cam) {
     const P = this.F.setFromProjectionMatrix(this.M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).planes, px = cam.position.x, py = cam.position.y, pz = cam.position.z, C = this.chunks, { hc, nc, hn, nn, ni, nd, x, z, k, lv, pv, t0, tk, now } = this, tick = ++this.tick;
     hc.fill(-1); hn.fill(-1); this.foot.n = 0; let m = 0, nf = 0, nb = 0; this.nt = 0; const fa = this.far.at.array, reach = Math.hypot(this.fo.x - px, this.fo.z - pz) + 6;

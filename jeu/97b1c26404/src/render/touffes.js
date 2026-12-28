@@ -29,7 +29,7 @@ void main(){
   // Même couleur que le sol, plus claire vers la pointe, trempée au pied quand la neige est tout près
   vec2 p=B.xz; vec3 n=textureLod(tDetail,vec2(p.x*.8-p.y*.6,p.x*.6+p.y*.8)*${f(.37 / (DETAIL_CELL * DETAIL_N))},0.).gba; vec4 sh=textureLod(tShade,vec3((p-vec2(${f(SNOW.x0)},${f(SNOW.z0)}))/${f(1024 * SNOW.cell)},0.),0.);
   float so=atmosSun(B)*sh.r; if(so>.02) so*=castShadow(B+N*.1,N); vec3 c=herbe(.18+.80*t,.02+1.1*q.w,clamp(.60+1.1*n.y+.9*n.z+.5*(fract(r*37.3)-.5),0.,1.),smoothstep(.02,.45,n.x-n.z*.6)*.7,smoothstep(-.07,.01,iB.z)*(1.-t));
-  c*=atmosLumiere(normalize(N+.35*W*position.z+.25*F),max(0.,.35+.65*dot(N,uSunDir)),so,mix(1.,sh.a,.85)*mix(.60,1.12,t));
+  c*=atmosLumiere(normalize(N+.35*W*position.z+.25*F),max(0.,.35+.65*dot(N,uSunDir)),so,mix(1.,sh.${LEGER ? 'g' : 'a'},.85)*mix(.60,1.12,t));
   vC=atmosApply(c,P); gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
 }`;
 const FRAG = 'varying vec3 vC; void main(){ gl_FragColor=vec4(vC,1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}';

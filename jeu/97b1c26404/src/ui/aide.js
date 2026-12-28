@@ -6,6 +6,7 @@ import { GRIP, KICK } from '../sim/climb.js';
 import { atmosUniforms } from '../render/atmosphere.js';
 import { TACTILE } from '../core/ecran.js';
 import { Tactile } from '../core/tactile.js';
+import { Siege, corps } from './place.js';
 
 const NB = '\u00a0', PLAQUE = 'rgba(20,28,40,.68)';
 export const CSS_AIDE = `
@@ -63,11 +64,11 @@ export class Aide {
     this.but = this._repere(''); this.voie = this._repere('voie');
     this.arc = el('div', 'souffle', r, `<svg viewBox="0 0 26 76" aria-hidden="true"><path d="${ARC}" stroke="rgba(20,28,40,.62)" stroke-width="9" stroke-linecap="round"/><path class="p" d="${ARC}" stroke="#ff7a59" stroke-width="5" pathLength="100"/><path class="v" d="${ARC}" stroke="#fff" stroke-width="5" pathLength="100"/></svg><b>Souffle</b>`);
     this.plein = this.arc.querySelector('.v'); this.perdu = this.arc.querySelector('.p');
-    this.geste = el('div', 'pose', r, '<i><i></i><u></u></i><b></b>'); this.zone = this.geste.querySelector('i>i'); this.trait = this.geste.querySelector('u'); this.dit = this.geste.querySelector('b');
+    this.geste = el('div', 'pose', r, '<i><i></i><u></u></i><b></b>'); this.zone = this.geste.querySelector('i>i'); this.trait = this.geste.querySelector('u'); this.dit = this.geste.querySelector('b'); if (TACTILE) { this.sA = new Siege(this.arc, 100); this.sG = new Siege(this.geste, 200); }
     if (!TACTILE) { let c = null; try { c = localStorage.getItem('andey.commandes'); } catch {} this.montrer(c !== 'non'); } this.reset();
   }
   _repere(cls) { const e = el('div', 'repere ' + cls, this.root), d = el('div', '', e, `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="${GLYPHE.haut}"/></svg><span></span><i></i>`); return { e, d, g: d.querySelector('path'), n: d.querySelector('span'), i: d.querySelector('i'), x: NaN, y: 0, side: 0 }; }
-  reset() { this.vieux = 1; this.plus = 0; this.nom = 0; this.egare = false; this.sec = 0; this.but.x = this.voie.x = NaN; this.leve = false; this.verdict = 0; }
+  reset() { this.vieux = 1; this.plus = 0; this.nom = 0; this.egare = false; this.sec = 0; this.but.x = this.voie.x = NaN; this.leve = false; this.verdict = 0; this.sG?.lever(); this.sA?.lever(); }
   montrer(v) { this.on = v; this.bar.classList.toggle('cache', !v); this.mot('h', v ? 'Masquer' : 'Commandes'); this.loin = 4; this.bar.classList.remove('loin'); }
   basculer() { if (this.root._fini || TACTILE) return; this.montrer(!this.on); try { localStorage.setItem('andey.commandes', this.on ? 'oui' : 'non'); } catch {} }
   mot(id, t) { const k = this.k[id]; if (k.m !== t) { k.m = t; k.t.data = t; } }
@@ -77,7 +78,12 @@ export class Aide {
 
   update(dt, g, cam) {
     const fin = g.phase === 'end' || g.phase === 'summit', p = g.player; this.classe(this.root, 'fini', fin); this.tactile?.montrer(!fin);   // rien à l'écran pendant les dix secondes de calme au sommet
-    if (g.phase !== 'end') { this.commandes(dt, g, p); this.reperes(dt, g, p, cam, fin); this.conversion(dt, p, cam); this.souffle(dt, g, p, cam); }
+    if (g.phase !== 'end') { this.commandes(dt, g, p); this.reperes(dt, g, p, cam, fin); if (this.place) this.gener(g, cam); this.conversion(dt, p, cam); this.souffle(dt, g, p, cam); }
+  }
+  // Au doigt : ce que rien ne doit couvrir, en px (boîte, poids). Le skieur et le papi, skis compris, les blocs de boutons, les repères
+  gener(g, cam) {
+    const c = this.place, W = innerWidth, H = innerHeight, L = this.genes = []; this.moi = corps(g.player, cam); if (this.moi) L.push([this.moi, 8]); else this.moi = [W / 2 - 20, H * .6, W / 2 + 20, H * .7]; const q = g.papi && corps(g.papi, cam); if (q && q[3] - q[1] > 9) L.push([q, 6]);
+    if (this.tactile.vu) L.push([[0, c.mb, c.mg, H], 10], [[c.md, c.mh, W, H], 10]); for (const m of [this.but, this.voie]) if (m.e._vu && m.x === m.x) L.push([[m.x - m.w, m.y - 52, m.x + m.w, m.y - 22], 8]);
   }
   commandes(dt, g, p) {
     if (!this.on) { if (this.loin > 0) { this.loin -= dt; if (this.loin <= 0) this.bar.classList.add('loin'); } return; }
@@ -102,9 +108,17 @@ export class Aide {
       if (this._w !== w) { this._w = w; this.zone.style.left = `${((KICK.land - w) / FIN * 100).toFixed(1)}%`; this.zone.style.width = `${(2 * w / FIN * 100).toFixed(1)}%`; }
       this.classe(e, 'bon', bon); this.classe(e, 'la', pose); this.classe(e, 'rate', false); this.dire(bon ? 'Bien posé' : this.consigne(p, pose)); this.trait.style.transform = `translateX(${(clamp(at / FIN) * 160).toFixed(1)}px)`;
     } else if (this.leve) { this.leve = false; if (p.action === 'slip') { this.verdict = 1.6; this.classe(e, 'la', false); this.classe(e, 'rate', true); this.dire(p.kickSet !== null && p.kickSet < KICK.land ? 'Trop tôt' : 'Trop tard'); this.trait.style.transform = `translateX(${(clamp((p.kickSet ?? FIN) / FIN) * 160).toFixed(1)}px)`; } }
-    this.verdict = Math.max(0, this.verdict - dt); const vu = kick || this.verdict > 0; this.classe(e, 'vu', vu); if (!vu) return;
-    const q = this.v.set(p.x, p.y, p.z).project(cam), c = this.place;    // au doigt : entre les deux blocs de boutons, au ras du bas
-    this.py = Math.min((.5 - q.y * .5) * innerHeight + 26, innerHeight - (c ? c.b + 60 : 130)); e.style.transform = `translate3d(${clamp((q.x * .5 + .5) * innerWidth, c ? c.mg + 92 : 96, c ? c.md - 92 : innerWidth - 96).toFixed(1)}px,${this.py.toFixed(1)}px,0)`;
+    this.verdict = Math.max(0, this.verdict - dt); const vu = kick || this.verdict > 0; this.classe(e, 'vu', vu); if (!vu) { this.sG?.lever(); return; }
+    if (this.place) return this.ranger(dt);
+    const q = this.v.set(p.x, p.y, p.z).project(cam);
+    this.py = Math.min((.5 - q.y * .5) * innerHeight + 26, innerHeight - 130); e.style.transform = `translate3d(${clamp((q.x * .5 + .5) * innerWidth, 96, innerWidth - 96).toFixed(1)}px,${this.py.toFixed(1)}px,0)`;
+  }
+  // Au doigt, la jauge se met sous ses skis, sinon à côté de lui, sinon au-dessus : jamais sur lui, ni sur le papi, ni sous un bouton. Sa place est choisie au début de la conversion et gardée tant qu'elle n'y gêne pas vraiment
+  ranger(dt) {
+    const c = this.place, S = this.moi, W = innerWidth, H = innerHeight, x0 = Math.max(12, c.g) + 83, x1 = W - Math.max(12, c.d) - 83, y0 = c.mp + 17, y1 = H - Math.max(8, c.b) - 52, P = [], X = (S[0] + S[2]) / 2, Y = (S[1] + S[3]) / 2 - 22;
+    const poser = (x, y, prix, cote) => { y = clamp(y, y0, y1); x = clamp(x, y + 51 > c.mb ? c.mg + 91 : x0, y + 51 > c.mh ? c.md - 91 : x1); P.push([x, y, [x - 83, y - 6, x + 83, y + 51], prix, cote]); }; poser(X, S[3] + 13, 0, 0); for (const k of [0, 30, 60]) for (const d of [1, -1]) poser(d > 0 ? S[2] + 95 : S[0] - 95, Y - k, 40 + k, d); poser(X, S[1] - 62, 110, 2);
+    if (this.sG.i < 0) this.sA.t = 1; const [x, y, b] = this.sG.asseoir(P, this.genes, 0); this.genes.push([b, 7]);   // elle paraît : l'arc lui laisse la place sans attendre
+    this.geste.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
   }
   dire(t) { if (this._d !== t) { this._d = t; this.dit.textContent = t; } }
   reperes(dt, g, p, cam, fin) {
@@ -138,9 +152,18 @@ export class Aide {
     const t = p.action === 'rest' ? 'À bout de souffle' : 'Souffle'; if (this._t !== t) { this._t = t; this.arc.lastElementChild.textContent = t; }
     const n = (b * 100).toFixed(1), o = (this.vieux * 100).toFixed(1), col = b < .2 ? '#ff5a3c' : b < .4 ? '#ffc247' : '#fff';
     if (this._n !== n) { this._n = n; this.plein.style.strokeDasharray = `${n} 200`; this.plein.style.strokeDashoffset = n - 100; this.plein.style.visibility = b < .01 ? 'hidden' : ''; } if (this._o !== o) { this._o = o; this.perdu.style.strokeDasharray = `${o} 200`; this.perdu.style.strokeDashoffset = o - 100; this.perdu.style.visibility = this.vieux < .01 ? 'hidden' : ''; } if (this._c !== col) { this._c = col; this.plein.style.stroke = col; }
-    if (!vu) return;
+    if (vu) this.fond = .4; else { if (this.place && (this.fond -= dt) > 0) this.longer(dt); else this.sA?.lever(); this.bArc = null; return; } if (this.place) return this.longer(dt);   // au doigt, il suit encore le skieur pendant qu'il s'efface
     const q = this.v.set(p.x, p.y + .9, p.z), h = innerHeight / (2 * Math.tan(cam.fov * Math.PI / 360) * Math.max(1, cam.position.distanceTo(q))); q.project(cam);   // h : pixels par unité à la distance du skieur
-    const c = this.place, y = Math.min((.5 - q.y * .5) * innerHeight - (c ? 14 : 0), this.geste._vu ? this.py - 48 : 1e4), x = (q.x * .5 + .5) * innerWidth, inv = !!c && x + h * .75 + (this.arc._inverse ? 138 : 124) > c.md; if (c) this.classe(this.arc, 'inverse', inv);   // au doigt : à gauche du skieur quand le bloc de droite est trop près
-    this.arc.style.transform = `translate3d(${(inv ? x - h * .75 - 10 : x + h * .75 + 10).toFixed(1)}px,${y.toFixed(1)}px,0)`;    // au doigt le skieur est petit : l'arc remonte ; il laisse toujours la jauge de conversion à ses pieds
+    const y = Math.min((.5 - q.y * .5) * innerHeight, this.geste._vu ? this.py - 48 : 1e4), x = (q.x * .5 + .5) * innerWidth;
+    this.arc.style.transform = `translate3d(${(x + h * .75 + 10).toFixed(1)}px,${y.toFixed(1)}px,0)`;    // il laisse toujours la jauge de conversion à ses pieds
+  }
+  // Au doigt le skieur est petit : l'arc se tient à sa droite ou à sa gauche, plus haut s'il le faut, du côté que rien n'occupe
+  longer(dt) {
+    const c = this.place, S = this.moi, W = innerWidth, nom = this.arc._nom; if (this._n1 !== this._t + nom) { this._n1 = this._t + nom; this.lm = nom ? 32 + this.arc.lastElementChild.offsetWidth : 26; }
+    const y0 = c.mp + 52, y1 = innerHeight - Math.max(8, c.b) - 42, Y = (S[1] + S[3]) / 2 - 8, P = [], poser = (x, y, d, prix) => { y = clamp(y, y0, y1); P.push([x, y, d > 0 ? [x - 1, y - 39, x + this.lm, y + 39] : [x - this.lm, y - 39, x + 1, y + 39], prix, d]); };
+    for (const k of [0, 26, -26, 52, 78]) for (const d of [1, -1]) { const s = k > 60 ? -13 : 7; poser(d > 0 ? S[2] + s : S[0] - s, Y - k, d, Math.abs(k) + (d > 0 ? 0 : 15)); }
+    poser(c.md - 8, Y, -1, 40 + Math.abs(S[0] - c.md) * .5); poser(c.mg + 8, Y, 1, 40 + Math.abs(S[2] - c.mg) * .5);     // le skieur passe derrière un bloc de boutons : l'arc reste au bord
+    for (const q of P) if (q[2][0] < c.g + 6 || q[2][2] > W - c.d - 6) q[3] += 400; const [x, y, b, d] = this.sA.asseoir(P, this.genes, dt); this.bArc = b;
+    this.classe(this.arc, 'inverse', d < 0); this.arc.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
   }
 }

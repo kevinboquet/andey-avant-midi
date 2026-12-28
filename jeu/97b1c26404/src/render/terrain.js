@@ -7,15 +7,15 @@ import { SNOW, NEAR, CLOCK0, CLOCK_RATE } from '../core/constants.js';
 import { DETAIL_N, freezingLevel, sunDir } from '../sim/snow.js';
 import { clamp, smooth } from '../core/noise.js';
 import { LEGER } from '../core/ecran.js';
-import { allegerSol } from './leger.js';
+import { allegerSol, TRACE_L } from './leger.js';
 import { ruisseau } from './ruisseau.js';
 import { heightGlsl, VERT, VERTL, FRAG, FRAGP, FRAGL, QUAD, GRAD, RELIEF, MONT, POLAIRE, SHADOW, AO, MATTEX, MATS, TILE, BRUIT, LARGE, TRACK_VERT, TRACK_FRAG } from './terrain-glsl.js';
 
 const N = LEGER ? 96 : 128, HALF = N / 2, LEVELS = 8, STEP0 = LEGER ? .3 : .234375, MORPH = LEGER ? 10 : 14;   // cellules par côté, niveaux, pas du plus fin (la grille proche est à 0,6 et sa courbe est lisse), largeur du fondu. 160 et 0,1875 : même image à moins d'un pixel près, 0,6 ms de plus
-const POL = { col: LEGER ? 1008 : 1152, row: LEGER ? 288 : 320, r0: 860, r1: 24000, sec: 24 }, MTN = LEGER ? 2048 : 3072, GRD = LEGER ? 1024 : 2048;   // nappe polaire (rayons en u), côté des textures de montagne, puis de pente ; col se divise par sec
+const POL = { col: LEGER ? 1008 : 1152, row: LEGER ? 288 : 320, r0: 860, r1: 24000, sec: 24 }, MTN = LEGER ? 1536 : 3072, GRD = LEGER ? 1024 : 2048;   // nappe polaire (rayons en u), côté des textures de montagne, puis de pente ; col se divise par sec
 // Cuisson des tuiles de matière : bandes par couche, assez pour qu'aucune ne dépasse 10 ms (puce M1). En tout le terrain reste sous 64 commandes en attente : au-delà le navigateur bloque la page
 const BANDES = [2, 4, 6, 3, 8, 1, 2, 3, 6, 2];
-const SHN = 1024, WIN = LEGER ? [25.6, 153.6] : [51.2, 307.2], SNAP = LEGER ? [3.2, 19.2] : [6.4, 38.4], TRK = LEGER ? [1024, 1024, 2048] : [2048, 2048, 2048], PTW = 512;   // téléphone : fenêtres de traces deux fois plus petites, au même grain
+const SHN = 1024, WIN = LEGER ? [25.6, 153.6] : [51.2, 307.2], SNAP = LEGER ? [3.2, 19.2] : [6.4, 38.4], TRK = LEGER ? [1024, 1024, TRACE_L] : [2048, 2048, 2048], PTW = 512;   // téléphone : fenêtres de traces deux fois plus petites, au même grain
 const TIRE = [1.9, .8];                                                           // longueur (u) dont les talons suivent les pieds : à peaux, à ski
 const val = (v) => ({ value: v }), hash = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 
@@ -53,11 +53,12 @@ export class TerrainView {
     const tMont = layers(mat(MONT(this.glsl), { ...bake, tRel: val(null) }), array(MTN, 2, {}), 2, (l, u) => { at(l ? hf.far : hf.mid, MTN, l); u.tRel.value = rel[l].texture; }, [2, 2]);
     const pol = rt(POL.col, POL.row, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false }), pm = mat(POLAIRE(this.glsl), { ...bake, tRelM: val(rel[0].texture), tRelF: val(rel[1].texture), uPol: val(new THREE.Vector4(POL.col, POL.row, POL.r0, POL.r1)) }); this._draw(pm, pol); pm.dispose(); for (const o of rel) o.dispose();
     const mt = this.tiles = layers(mat(MATTEX, { uLayer: val(0) }), array(TILE, MATS, {  wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping }), MATS, (l, u) => (u.uLayer.value = l), BANDES);
-    this.shade = new THREE.WebGLArrayRenderTarget(SHN, SHN, 3, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    this.shade = new THREE.WebGLArrayRenderTarget(SHN, SHN, 3, { depthBuffer: false, format: LEGER ? THREE.RGFormat : THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
     const mw = hf.mid.w * hf.mid.cell / SHN, fw = hf.far.w * hf.far.cell / SHN; this.layers = [{ o: new THREE.Vector2(NEAR.x0, NEAR.z0), c: SNOW.cell, h: SNOW.h, rows: 16 }, { o: new THREE.Vector2(hf.mid.x0, hf.mid.z0), c: mw, h: SHN, rows: 12 }, { o: new THREE.Vector2(hf.far.x0, hf.far.z0), c: fw, h: SHN, rows: 12 }].map((l) => ({ ...l, y: 0 }));
     const un = { ...this.H, tStat: val(stat), uOrg: val(null), uCell: val(1), uSun: val(new THREE.Vector3()) };
     const keep = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, transparent: true };
-    const ao = mat(AO(this.glsl), un); this.shMat = mat(SHADOW(this.glsl), un, QUAD, keep); this.shClock = -1e9;
+    if (LEGER) Object.assign(keep, { blendSrc: THREE.ConstantColorFactor, blendDst: THREE.OneMinusConstantColorFactor, blendColor: new THREE.Color(1, 0, 0) });       // téléphone : deux canaux, l'ombre en rouge, l'ouverture du ciel en vert (leger.js) ; l'ombre s'écrit sans toucher au vert
+    const ao = mat(allegerSol(AO(this.glsl)), un); this.shMat = mat(SHADOW(this.glsl), un, QUAD, keep); this.shClock = -1e9;
     this.layers.forEach((l, i) => { un.uOrg.value = l.o; un.uCell.value = l.c; this._draw(ao, this.shade, i); });
 
     // Traces : journal en texture, trois fenêtres (fine et moyenne autour du skieur, globale sur la grille proche)
@@ -74,7 +75,7 @@ export class TerrainView {
       uWin0: val(this.wins[0].off), uWin1: val(this.wins[1].off), uCtr: val(new THREE.Vector2()), uFreeze: val(1130), uElapsed: val(0), uDebug: val(0), uTr0: val(new THREE.Vector4()), uTr1: val(new THREE.Vector3()), uSom: val(new THREE.Vector2()) }; this._trou();
     this.mat = new THREE.ShaderMaterial({ vertexShader: VERT(this.glsl, HALF, MORPH), fragmentShader: allegerSol(FRAG(this.glsl, ATMOS_GLSL)), uniforms: this.uniforms });
     this.matP = new THREE.ShaderMaterial({ vertexShader: this.mat.vertexShader, fragmentShader: allegerSol(FRAGP(this.glsl, ATMOS_GLSL)), uniforms: this.uniforms });
-    this.matL = new THREE.ShaderMaterial({ vertexShader: VERTL, fragmentShader: allegerSol(FRAGL(this.glsl, ATMOS_GLSL)), uniforms: this.uniforms });
+    this.matL = new THREE.ShaderMaterial({ vertexShader: allegerSol(VERTL), fragmentShader: allegerSol(FRAGL(this.glsl, ATMOS_GLSL)), uniforms: this.uniforms });
     this._rings(ctx.scene); this._polar(); this._s = {}; this._c = new THREE.Vector3(); this._upload(this.tA, 0, SNOW.h); this._upload(this.tB, 0, SNOW.h);
   }
 
@@ -111,9 +112,11 @@ export class TerrainView {
         for (let k = 0; k < 24; k++) { run = vis[k % 12] ? 0 : run + 1; if (run > gap && run <= 12) { gap = run; end = k + 1; } } end %= 12; g.setDrawRange(g.at[end], g.at[end + 12 - gap] - g.at[end]); }; }
   }
   _polar() { // la nappe : positions lues dans tPol, un maillage par secteur, écarté s'il est hors champ
-    const { col: C, row: R, sec: K, r0, r1 } = POL, w = C / K, ix = new Uint32Array(C * (R - 1) * 6); let q = 0; for (let i = 0; i < C; i++) for (let j = 0; j < R - 1; j++) { const a = j * C + i, b = j * C + (i + 1) % C; ix[q++] = a; ix[q++] = b; ix[q++] = b + C; ix[q++] = a; ix[q++] = b + C; ix[q++] = a + C; }
-    const index = new THREE.BufferAttribute(ix, 1); if (LEGER) index.onUpload(function () { this.array = null; }); this.far = []; for (let k = 0; k < K; k++) { const g = new THREE.BufferGeometry(); g.setIndex(index); g.setDrawRange(k * w * (R - 1) * 6, w * (R - 1) * 6);
-      const m = new THREE.Mesh(g, this.matL), P = m.userData.coins = []; m.frustumCulled = false; m.matrixAutoUpdate = false; m.renderOrder = -80; this.group.add(m); this.far.push(m); for (let i = 0; i < 12; i++) { const a = (k + (i % 3) / 2) / K * 2 * Math.PI, r = i < 6 ? r0 : r1 * 1.01; P.push(new THREE.Vector3(Math.sin(a) * r, i % 6 < 3 ? -420 : 1300, -Math.cos(a) * r)); } }
+    const { col: C, row: R, sec: K, r0, r1 } = POL, w = C / K; let ix, q = 0;
+    // Téléphone : un seul secteur d'index, sur 16 bits, que chaque maillage relit en tournant (sa colonne de départ est dans sa matrice, voir leger.js) : 0,1 Mo au lieu de 6,6
+    if (LEGER) { ix = new Uint16Array(w * (R - 1) * 6); for (let i = 0; i < w; i++) for (let j = 0; j < R - 1; j++) { const a = j * (w + 1) + i, b = a + 1, n = w + 1; ix.set([a, b, b + n, a, b + n, a + n], q); q += 6; } } else { ix = new Uint32Array(C * (R - 1) * 6); for (let i = 0; i < C; i++) for (let j = 0; j < R - 1; j++) { const a = j * C + i, b = j * C + (i + 1) % C; ix[q++] = a; ix[q++] = b; ix[q++] = b + C; ix[q++] = a; ix[q++] = b + C; ix[q++] = a + C; } }
+    const index = new THREE.BufferAttribute(ix, 1); this.far = []; for (let k = 0; k < K; k++) { const g = new THREE.BufferGeometry(); g.setIndex(index); g.setDrawRange(LEGER ? 0 : k * w * (R - 1) * 6, w * (R - 1) * 6);
+      const m = new THREE.Mesh(g, this.matL), P = m.userData.coins = []; m.frustumCulled = false; m.matrixAutoUpdate = false; if (LEGER) { m.matrix.setPosition(k * w, 0, 0); m.matrixWorldNeedsUpdate = true; } m.renderOrder = -80; this.group.add(m); this.far.push(m); for (let i = 0; i < 12; i++) { const a = (k + (i % 3) / 2) / K * 2 * Math.PI, r = i < 6 ? r0 : r1 * 1.01; P.push(new THREE.Vector3(Math.sin(a) * r, i % 6 < 3 ? -420 : 1300, -Math.cos(a) * r)); } }
     this.fr = new THREE.Frustum(); this.pv = new THREE.Matrix4();
   }
   _sectors(cam) { // un secteur est écarté si ses douze coins sont du mauvais côté d'un même plan, ou si la caméra est au coeur des nuages
